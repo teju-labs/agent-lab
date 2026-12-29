@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")" && pwd)"
+if [[ ! -x "$root/.venv/bin/python" ]]; then
+    echo "Execute bash $root/iniciar.sh primeiro." >&2
+    exit 1
+fi
+exec codex -c "mcp_servers.agent_lab={command=\"$root/.venv/bin/python\",args=[\"$root/lab.py\",\"serve\"],tool_timeout_sec=420}" "$@"
