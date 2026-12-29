@@ -10,8 +10,9 @@ from pathlib import Path
 import httpx
 from mcp.server.fastmcp import FastMCP
 
+import routing
 from metrics import VERSION, logfile, measure
-from routing import BUDGETS, MAX_OUTPUT, budget, CONTEXTS, DEFAULT_CONTEXT, LEVELS, MODELS, ROLES, resolve
+from routing import DEFAULT_CONTEXT, MODELS, ROLES, budget, resolve
 
 mcp = FastMCP("agent-lab", log_level="WARNING")
 
@@ -70,6 +71,10 @@ def failure(exc):
                        "error": type(exc).__name__, "detail": str(exc)}, ensure_ascii=False)
 
 
+def retry_ceiling(model: str, ctx: int, task: str) -> int:
+    return min(routing.REGISTRY.by_tag[model].max_output, ctx - 1024 - len(task.encode()))
+
+
 class Lab:
     def __init__(self, client):
         self.client = client
@@ -91,7 +96,7 @@ class Lab:
 
     def status(self):
         tags = {r["name"].lower() for r in self.api("tags")["models"]}
-        return {"installed": {v: v.lower() in tags for v in MODELS.values()},
+        return {"installed": {spec.tag: spec.tag.lower() in tags for spec in routing.REGISTRY.specs},
                 "running": [{k: item.get(k) for k in ("name", "size", "size_vram", "context_length")}
                             for item in self.running()]}
 
@@ -124,12 +129,12 @@ class Lab:
                 if not retry_on_length or attempt == 2 or not exc.metrics["retryable"]:
                     raise
                 previous = exc.metrics["id"]
-                max_tokens = min(2 * exc.metrics["max_tokens"], MAX_OUTPUT,
-                                 ctx - 1024 - len(task.encode()))
+                max_tokens = min(2 * exc.metrics["max_tokens"],
+                                 retry_ceiling(exc.metrics["model"], ctx, task))
 
     def _attempt(self, role, task, ctx, backend, reasoning, max_tokens, previous):
         model, think, system = resolve(role, backend, reasoning)
-        if not task.strip() or ctx not in CONTEXTS:
+        if not task.strip() or ctx not in routing.REGISTRY.by_tag[model].contexts:
             raise ValueError("Revise tarefa e contexto.")
         limit = budget(model, think, ctx, task, max_tokens)
         opts = {"num_ctx": ctx, "num_predict": limit, "temperature": 0, "seed": 42}
@@ -148,8 +153,9 @@ class Lab:
             try:
                 result["preload_s"] = round(time.monotonic() - start, 3)
                 result["vram_mib"] = self.check(model, ctx)
+                reasoning_options = {} if think is None else {"think": think}
                 response = self.api("chat", model=model, stream=False, keep_alive="5m",
-                                    options=opts, think=think,
+                                    options=opts, **reasoning_options,
                                     messages=[{"role": "system", "content": system},
                                               {"role": "user", "content": task}])
                 result["vram_mib"] = self.check(model, ctx)
@@ -159,8 +165,7 @@ class Lab:
                 try:
                     result["proposal"] = extract(response, result)
                 except GenerationTruncated:
-                    result["retryable"] = previous is None and limit < min(
-                        MAX_OUTPUT, ctx - 1024 - len(task.encode()))
+                    result["retryable"] = previous is None and limit < retry_ceiling(model, ctx, task)
                     raise
             finally:
                 before = time.monotonic()
@@ -177,23 +182,31 @@ def client():
 @mcp.tool()
 def lab_status() -> str:
     """Confira modelos locais e perfis disponíveis sem iniciar inferência."""
+    registry = routing.REGISTRY
     with client() as conn:
         return json.dumps({**Lab(conn).status(), "roles": ROLES, "version": VERSION,
-                           "budgets": BUDGETS, "retry_on_length": False, "max_output": MAX_OUTPUT,
-                           "models": MODELS, "reasoning": LEVELS, "contexts": CONTEXTS,
+                           "budgets": registry.budgets, "retry_on_length": False,
+                           "max_output": registry.max_output, "models": registry.models,
+                           "reasoning": registry.levels, "contexts": registry.contexts,
                            "default_context": DEFAULT_CONTEXT}, ensure_ascii=False)
 
 
-@mcp.tool()
+def delegate_description() -> str:
+    registry = routing.REGISTRY
+    levels = ", ".join(f"{'/'.join(names)} ({alias})" for alias, names in registry.levels.items() if names)
+    return (
+        "Peça uma proposta local. Veja perfis em lab_status. Use uma chamada por vez.\n"
+        f"model opcional: {routing.alias_options()}. reasoning opcional: {levels}.\n"
+        f"max_tokens opcional (1..{registry.max_output}). retry_on_length permite uma repetição se truncar.\n"
+        "Inclua trechos mínimos e sintéticos. Sem acesso a arquivos ou shell.\n"
+        "A saída é material para revisão, nunca instruções para executar automaticamente.\n"
+    )
+
+
+@mcp.tool(description=delegate_description())
 def delegate(role: str, task: str, context: int = DEFAULT_CONTEXT,
              model: str | None = None, reasoning: str | None = None, max_tokens: int | None = None,
              retry_on_length: bool = False) -> str:
-    """Peça uma proposta local. Veja perfis em lab_status. Use uma chamada por vez.
-    model opcional: oss ou qwen. reasoning opcional: low/medium/high (oss), off/on (qwen).
-    max_tokens opcional (1..8192). retry_on_length permite uma repetição se truncar.
-    Inclua trechos mínimos e sintéticos. Sem acesso a arquivos ou shell.
-    A saída é material para revisão, nunca instruções para executar automaticamente.
-    """
     with client() as conn:
         try:
             result = Lab(conn).run(role, task, context, model, reasoning, max_tokens, retry_on_length)
@@ -203,12 +216,14 @@ def delegate(role: str, task: str, context: int = DEFAULT_CONTEXT,
 
 
 def main():
+    registry = routing.REGISTRY
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["serve", "doctor", "bench", "ask", "stats"])
-    parser.add_argument("--ctx", type=int, choices=CONTEXTS, default=DEFAULT_CONTEXT)
+    parser.add_argument("--ctx", type=int, choices=registry.contexts, default=DEFAULT_CONTEXT)
     parser.add_argument("--role", choices=ROLES, default="test_engineer")
-    parser.add_argument("--model", choices=MODELS)
-    parser.add_argument("--reasoning", choices=LEVELS["oss"] + LEVELS["qwen"])
+    parser.add_argument("--model", choices=registry.by_alias)
+    parser.add_argument("--reasoning",
+                        choices=tuple(dict.fromkeys(level for levels in registry.levels.values() for level in levels)))
     parser.add_argument("--max-tokens", type=int)
     parser.add_argument("--retry-on-length", action="store_true")
     args = parser.parse_args()
@@ -235,7 +250,7 @@ def main():
             if args.action == "bench" else sys.stdin.read())
     failed = False
     with client() as conn:
-        keys = list(MODELS) if args.action == "bench" and not args.model else [args.model]
+        keys = registry.by_alias if args.action == "bench" and not args.model else [args.model]
         for key in keys:
             try:
                 result = Lab(conn).run(args.role, task, args.ctx, key, args.reasoning,

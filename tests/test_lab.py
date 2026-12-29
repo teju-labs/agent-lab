@@ -2,6 +2,8 @@ import json
 import sys
 import unittest
 import tempfile
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from io import StringIO
 from unittest.mock import patch
 from pathlib import Path
 
@@ -9,7 +11,10 @@ import httpx
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+import lab
+import routing
 from lab import Lab, MODELS, exclusive, extract, EmptyResponse, GenerationTruncated, IncompleteResponse
+from models import ModelRegistry, ModelSpec
 from routing import budget
 from metrics import logfile
 
@@ -46,6 +51,8 @@ class Tests(unittest.TestCase):
         elif route == "/api/chat":
             self.limits.append(body["options"]["num_predict"])
             self.assertEqual(body["think"], "medium" if body["model"] == MODELS["oss"] else False)
+            if body["model"] == "qwen3.5:9b-q4_K_M":
+                self.assertIs(body["think"], False)
             data = dict(model=body["model"], done=True, message=dict(content="oito", thinking="interno"),
                         eval_duration=2000000000, eval_count=20, done_reason=next(self.reason) if not isinstance(self.reason, str) else self.reason)
         else:
@@ -152,6 +159,119 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.lab.run("debugger", "x"*13000, 16384)
         self.assertFalse(self.calls)
+
+    def test_retry_limited_by_context_in_utf8_bytes(self):
+        self.reason = iter(["length", "stop"])
+        accepted = "é" * 4679
+        self.lab.run("debugger", accepted, 16384, max_tokens=6000, retry_on_length=True)
+        self.assertEqual(self.limits, [6000, 6002])
+        self.calls.clear()
+        with self.assertRaisesRegex(ValueError, "Entrada extensa"):
+            self.lab.run("debugger", accepted + "éé", 16384, max_tokens=6000)
+        self.assertEqual(self.calls, [])
+
+
+class RegistryTransport(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        patches = (
+            patch.dict("os.environ", HOME=temp.name, XDG_STATE_HOME=temp.name, AGENT_LAB_GPU_MONITOR="0"),
+            patch.object(routing, "REGISTRY", ModelRegistry((*routing.REGISTRY.specs, ModelSpec(
+                alias="synthetic", tag="synthetic:plain", max_output=5000,
+                contexts=(12288, 24576), default_context=12288, base_budget=3000,
+            )))),
+        )
+        for scoped in patches:
+            scoped.start()
+            self.addCleanup(scoped.stop)
+        self.requests = []
+        self.running = []
+        self.reasons = iter(("stop",))
+        conn = httpx.Client(base_url="http://127.0.0.1:11434/api/",
+                            transport=httpx.MockTransport(self.reply))
+        self.addCleanup(conn.close)
+        self.lab = Lab(conn)
+
+    def reply(self, req):
+        route = req.url.path
+        body = json.loads(req.content or b"{}")
+        self.requests.append((route, body))
+        if route == "/api/tags":
+            data = {"models": [{"name": "synthetic:plain"}]}
+        elif route == "/api/ps":
+            data = {"models": self.running}
+        elif route == "/api/generate":
+            self.running = [] if body["keep_alive"] == 0 else [
+                dict(name=body["model"], size=1, size_vram=1, context_length=body["options"]["num_ctx"])]
+            data = {}
+        elif route == "/api/chat":
+            self.assertNotIn("think", body)
+            self.assertEqual(body["model"], "synthetic:plain")
+            data = dict(model=body["model"], done=True, done_reason=next(self.reasons),
+                        message={"content": "synthetic proposal"})
+        else:
+            raise AssertionError(route)
+        return httpx.Response(200, json=data)
+
+    def test_default_budget_and_payload(self):
+        result = self.lab.run("python_engineer", "synthetic input", 24576, "synthetic")
+        self.assertIsNone(result["think"])
+        self.assertEqual(result["model"], "synthetic:plain")
+        self.assertEqual(result["max_tokens"], 3000)
+        [chat] = [body for route, body in self.requests if route == "/api/chat"]
+        self.assertEqual(chat["options"], dict(num_ctx=24576, num_predict=3000, temperature=0, seed=42))
+        self.assertIsNone(json.loads(logfile().read_text())["think"])
+        self.assertFalse(self.running)
+
+    def test_retry_uses_synthetic_ceiling(self):
+        self.reasons = iter(("length", "stop"))
+        result = self.lab.run("python_engineer", "synthetic input", 12288, "synthetic", retry_on_length=True)
+        first, second = map(json.loads, logfile().read_text().splitlines())
+        self.assertEqual([body["options"]["num_predict"] for route, body in self.requests
+                          if route == "/api/chat"], [3000, 5000])
+        self.assertEqual(result["attempt"], 2)
+        self.assertEqual(result["retry_of"], first["id"])
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertTrue(second["ok"])
+
+    def test_invalid_options_rejected_before_http(self):
+        for ctx, kwargs, error in (
+            (32768, {}, "contexto"),
+            (12288, {"reasoning": "off"}, "Nível inválido"),
+            (12288, {"max_tokens": 5001}, "entre 1 e 5000"),
+        ):
+            with self.subTest(ctx=ctx, kwargs=kwargs), self.assertRaisesRegex(ValueError, error):
+                self.lab.run("python_engineer", "synthetic input", ctx, "synthetic", **kwargs)
+        self.assertEqual(self.requests, [])
+        self.assertFalse(logfile().exists())
+
+
+class Cli(unittest.TestCase):
+    def test_help_preserves_public_order(self):
+        out = StringIO()
+        with patch.object(sys, "argv", ["lab.py", "--help"]), redirect_stdout(out), self.assertRaises(SystemExit) as exc:
+            lab.main()
+        self.assertEqual(exc.exception.code, 0)
+        self.assertIn("--model {qwen,oss}", out.getvalue())
+        self.assertIn("--reasoning {low,medium,high,off,on}", out.getvalue())
+        self.assertIn("--ctx {8192,16384,32768,65536}", out.getvalue())
+
+    def test_bench_order_and_defaults(self):
+        with patch.object(sys, "argv", ["lab.py", "bench"]), patch.object(lab, "client", return_value=nullcontext()), \
+                patch.object(Lab, "run", return_value={}) as run, redirect_stdout(StringIO()):
+            lab.main()
+        self.assertEqual([call.args[2:] for call in run.call_args_list],
+                         [(32768, "qwen", None, None, False), (32768, "oss", None, None, False)])
+        self.assertEqual([call.args[0] for call in run.call_args_list], ["test_engineer", "test_engineer"])
+
+    def test_bench_reasoning_requires_model(self):
+        out = StringIO()
+        with patch.object(sys, "argv", ["lab.py", "bench", "--reasoning", "low"]), redirect_stderr(out), \
+                self.assertRaises(SystemExit) as exc:
+            lab.main()
+        self.assertEqual(exc.exception.code, 2)
+        self.assertIn("--reasoning no bench requer --model", out.getvalue())
 
 
 class Protocol(unittest.IsolatedAsyncioTestCase):
