@@ -36,3 +36,19 @@ def resolve(role, backend=None, reasoning=None):
     else:
         raise ValueError(f"Nível inválido para {key}. Opções: {LEVELS[key]}")
     return MODELS[key], think, SYSTEM + profile["prompt"]
+
+BUDGETS = {"oss": {"low": 4096, "medium": 6144, "high": 8192},
+           "qwen": {"off": 3072, "on": 6144}}
+MAX_OUTPUT = 8192
+
+
+def budget(model, think, ctx, task, requested=None):
+    key = next(k for k, tag in MODELS.items() if tag == model)
+    level = think if key == "oss" else ("on" if think else "off")
+    limit = BUDGETS[key][level] if requested is None else requested
+    if type(limit) is not int or not 1 <= limit <= MAX_OUTPUT:
+        raise ValueError(f"max_tokens deve ser inteiro entre 1 e {MAX_OUTPUT}.")
+    # Margem para perfil e template. Bytes são uma estimativa conservadora.
+    if len(task.encode()) > min(ctx - limit - 1024, 32000):
+        raise ValueError("Entrada extensa para o orçamento. Aumente o contexto ou reduza max_tokens.")
+    return limit

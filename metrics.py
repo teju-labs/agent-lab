@@ -9,7 +9,10 @@ from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
-FIELDS = ("model", "role", "context", "think", "vram_mib", "seconds", "tokens",
+VERSION = "0.2.1"
+FIELDS = ("max_tokens", "budget_utilization", "done", "done_reason", "answer_present",
+          "thinking_present", "thinking_tokens", "retryable", "attempt", "retry_of",
+          "model", "role", "context", "think", "vram_mib", "seconds", "tokens",
           "tokens_s", "prompt_tokens", "preload_s", "unload_s", "temperature", "seed")
 
 
@@ -42,7 +45,7 @@ def sample(stop, readings):
 def measure(result):
     start = monotonic()
     event = {"id": uuid4().hex, "utc": datetime.now(timezone.utc).isoformat(),
-             "version": "0.2.0", "ok": False}
+             "version": VERSION, "ok": False}
     readings = []
     stop = threading.Event()
     worker = threading.Thread(target=sample, args=(stop, readings), daemon=True)
@@ -53,6 +56,7 @@ def measure(result):
         event["ok"] = True
     except Exception as exc:
         event["error"] = type(exc).__name__
+        exc.metrics = event
         raise
     finally:
         stop.set()

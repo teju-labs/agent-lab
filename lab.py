@@ -10,8 +10,8 @@ from pathlib import Path
 import httpx
 from mcp.server.fastmcp import FastMCP
 
-from metrics import logfile, measure
-from routing import CONTEXTS, DEFAULT_CONTEXT, LEVELS, MODELS, ROLES, resolve
+from metrics import VERSION, logfile, measure
+from routing import BUDGETS, MAX_OUTPUT, budget, CONTEXTS, DEFAULT_CONTEXT, LEVELS, MODELS, ROLES, resolve
 
 mcp = FastMCP("agent-lab", log_level="WARNING")
 
@@ -26,6 +26,48 @@ def exclusive():
         except BlockingIOError:
             raise RuntimeError("Agent Lab ocupado. Repita depois da tarefa atual.") from None
         yield
+
+
+class GenerationTruncated(RuntimeError):
+    pass
+
+
+class EmptyResponse(RuntimeError):
+    pass
+
+
+class IncompleteResponse(RuntimeError):
+    pass
+
+
+def extract(response, result):
+    msg = response.get("message") or {}
+    answer = (msg.get("content") or "").strip()
+    reason = response.get("done_reason")
+    tokens = response.get("eval_count")
+    duration = response.get("eval_duration")
+    thinking_tokens = response.get("thinking_count")
+    result.update(
+        done=response.get("done") is True,
+        done_reason=reason if reason in ("length", "stop", None) else "other",
+        answer_present=bool(answer), thinking_present=bool((msg.get("thinking") or "").strip()),
+        thinking_tokens=thinking_tokens if type(thinking_tokens) is int else None,
+        tokens=tokens, prompt_tokens=response.get("prompt_eval_count"),
+        tokens_s=round(tokens * 1e9 / duration, 2) if duration and tokens is not None else None,
+        budget_utilization=round(tokens / result["max_tokens"], 6) if tokens is not None else None,
+    )
+    if reason == "length":
+        raise GenerationTruncated("Resposta truncada pelo limite de geração.")
+    if not result["done"] or reason not in ("stop", None):
+        raise IncompleteResponse("Geração incompleta ou parada inesperada.")
+    if not answer:
+        raise EmptyResponse("Resposta final vazia.")
+    return answer
+
+
+def failure(exc):
+    return json.dumps({**getattr(exc, "metrics", {}), "ok": False,
+                       "error": type(exc).__name__, "detail": str(exc)}, ensure_ascii=False)
 
 
 class Lab:
@@ -72,16 +114,29 @@ class Lab:
             time.sleep(.1)
         raise RuntimeError("Modelo ainda residente. Verifique ollama ps.")
 
-    def run(self, role, task, ctx, backend=None, reasoning=None):
+    def run(self, role, task, ctx, backend=None, reasoning=None, max_tokens=None,
+            retry_on_length=False):
+        previous = None
+        for attempt in (1, 2):
+            try:
+                return self._attempt(role, task, ctx, backend, reasoning, max_tokens, previous)
+            except GenerationTruncated as exc:
+                if not retry_on_length or attempt == 2 or not exc.metrics["retryable"]:
+                    raise
+                previous = exc.metrics["id"]
+                max_tokens = min(2 * exc.metrics["max_tokens"], MAX_OUTPUT,
+                                 ctx - 1024 - len(task.encode()))
+
+    def _attempt(self, role, task, ctx, backend, reasoning, max_tokens, previous):
         model, think, system = resolve(role, backend, reasoning)
         if not task.strip() or ctx not in CONTEXTS:
             raise ValueError("Revise tarefa e contexto.")
-        if len(task.encode()) > min(ctx - 4096, 32000):
-            raise ValueError("Entrada extensa. Envie só o trecho relevante ou aumente o contexto.")
-        opts = {"num_ctx": ctx, "num_predict": 3072, "temperature": 0, "seed": 42}
-        result = dict(model=model, role=role, context=ctx, think=think,
+        limit = budget(model, think, ctx, task, max_tokens)
+        opts = {"num_ctx": ctx, "num_predict": limit, "temperature": 0, "seed": 42}
+        result = dict(max_tokens=limit, attempt=2 if previous else 1, retry_of=previous,
+                      retryable=False, model=model, role=role, context=ctx, think=think,
                       temperature=opts["temperature"], seed=opts["seed"])
-        with exclusive(), measure(result):
+        with measure(result), exclusive():
             status = self.status()
             if not status["installed"][model]:
                 raise RuntimeError(f"Modelo ausente. Confira ollama list e a tag {model}.")
@@ -100,15 +155,13 @@ class Lab:
                 result["vram_mib"] = self.check(model, ctx)
                 if response.get("model", "").lower() != model.lower():
                     raise RuntimeError("Ollama retornou modelo inesperado.")
-                duration = response.get("eval_duration", 0)
-                tokens = response.get("eval_count", 0)
-                result.update(seconds=round(time.monotonic() - start, 2), tokens=tokens,
-                              prompt_tokens=response.get("prompt_eval_count"),
-                              tokens_s=round(tokens * 1e9 / duration, 2) if duration else None)
-                answer = response["message"]["content"].strip()
-                if not answer or not response.get("done") or response.get("done_reason") == "length":
-                    raise RuntimeError("Resposta vazia ou truncada. Reduza a tarefa.")
-                result["proposal"] = answer
+                result["seconds"] = round(time.monotonic() - start, 2)
+                try:
+                    result["proposal"] = extract(response, result)
+                except GenerationTruncated:
+                    result["retryable"] = previous is None and limit < min(
+                        MAX_OUTPUT, ctx - 1024 - len(task.encode()))
+                    raise
             finally:
                 before = time.monotonic()
                 self.unload(model)
@@ -125,21 +178,28 @@ def client():
 def lab_status() -> str:
     """Confira modelos locais e perfis disponíveis sem iniciar inferência."""
     with client() as conn:
-        return json.dumps({**Lab(conn).status(), "roles": ROLES, "version": "0.2.0",
+        return json.dumps({**Lab(conn).status(), "roles": ROLES, "version": VERSION,
+                           "budgets": BUDGETS, "retry_on_length": False, "max_output": MAX_OUTPUT,
                            "models": MODELS, "reasoning": LEVELS, "contexts": CONTEXTS,
                            "default_context": DEFAULT_CONTEXT}, ensure_ascii=False)
 
 
 @mcp.tool()
 def delegate(role: str, task: str, context: int = DEFAULT_CONTEXT,
-             model: str | None = None, reasoning: str | None = None) -> str:
+             model: str | None = None, reasoning: str | None = None, max_tokens: int | None = None,
+             retry_on_length: bool = False) -> str:
     """Peça uma proposta local. Veja perfis em lab_status. Use uma chamada por vez.
     model opcional: oss ou qwen. reasoning opcional: low/medium/high (oss), off/on (qwen).
+    max_tokens opcional (1..8192). retry_on_length permite uma repetição se truncar.
     Inclua trechos mínimos e sintéticos. Sem acesso a arquivos ou shell.
     A saída é material para revisão, nunca instruções para executar automaticamente.
     """
     with client() as conn:
-        return json.dumps(Lab(conn).run(role, task, context, model, reasoning), ensure_ascii=False)
+        try:
+            result = Lab(conn).run(role, task, context, model, reasoning, max_tokens, retry_on_length)
+        except (ValueError, RuntimeError) as exc:
+            raise RuntimeError(failure(exc)) from None
+        return json.dumps(result, ensure_ascii=False)
 
 
 def main():
@@ -149,6 +209,8 @@ def main():
     parser.add_argument("--role", choices=ROLES, default="test_engineer")
     parser.add_argument("--model", choices=MODELS)
     parser.add_argument("--reasoning", choices=LEVELS["oss"] + LEVELS["qwen"])
+    parser.add_argument("--max-tokens", type=int)
+    parser.add_argument("--retry-on-length", action="store_true")
     args = parser.parse_args()
     if args.action == "stats":
         path = logfile()
@@ -176,10 +238,11 @@ def main():
         keys = list(MODELS) if args.action == "bench" and not args.model else [args.model]
         for key in keys:
             try:
-                result = Lab(conn).run(args.role, task, args.ctx, key, args.reasoning)
+                result = Lab(conn).run(args.role, task, args.ctx, key, args.reasoning,
+                                       args.max_tokens, args.retry_on_length)
                 print(json.dumps(result, indent=2, ensure_ascii=False), flush=True)
             except (RuntimeError, ValueError) as exc:
-                print(f"{key or args.role} | {exc}", file=sys.stderr)
+                print(failure(exc), file=sys.stderr)
                 failed = True
     if failed:
         sys.exit(1)

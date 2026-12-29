@@ -9,7 +9,9 @@ import httpx
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from lab import Lab, MODELS, exclusive
+from lab import Lab, MODELS, exclusive, extract, EmptyResponse, GenerationTruncated, IncompleteResponse
+from routing import budget
+from metrics import logfile
 
 
 class Tests(unittest.TestCase):
@@ -23,6 +25,7 @@ class Tests(unittest.TestCase):
         self.vram = 100
         self.calls = []
         self.reason = "stop"
+        self.limits = []
         conn = httpx.Client(base_url="http://127.0.0.1:11434/api/",
                             transport=httpx.MockTransport(self.reply))
         self.addCleanup(conn.close)
@@ -41,9 +44,10 @@ class Tests(unittest.TestCase):
                 dict(name=body["model"], size=100, size_vram=self.vram, context_length=16384)]
             data = {}
         elif route == "/api/chat":
+            self.limits.append(body["options"]["num_predict"])
             self.assertEqual(body["think"], "medium" if body["model"] == MODELS["oss"] else False)
             data = dict(model=body["model"], done=True, message=dict(content="oito", thinking="interno"),
-                        eval_duration=2000000000, eval_count=20, done_reason=self.reason)
+                        eval_duration=2000000000, eval_count=20, done_reason=next(self.reason) if not isinstance(self.reason, str) else self.reason)
         else:
             raise AssertionError(route)
         return httpx.Response(200, json=data)
@@ -79,6 +83,66 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "truncada"):
             self.lab.run("debugger", "teste", 16384)
         self.assertFalse(self.rows)
+
+    def test_generation_budgets(self):
+        for key, level, expected in [("oss", "low", 4096), ("oss", "medium", 6144),
+                                     ("oss", "high", 8192), ("qwen", True, 6144),
+                                     ("qwen", False, 3072)]:
+            self.assertEqual(budget(MODELS[key], level, 32768, "t"), expected)
+
+    def test_invalid_budget(self):
+        for limit in (0, -1, 8193, True, 2.5, 8192):
+            with self.assertRaises(ValueError):
+                self.lab.run("debugger", "teste", 8192, max_tokens=limit)
+        self.assertFalse(self.calls)
+
+    def test_empty_incomplete_and_truncated(self):
+        for done, reason, expected in [(True, "stop", EmptyResponse),
+                                      (False, None, IncompleteResponse),
+                                      (True, "length", GenerationTruncated)]:
+            with self.assertRaises(expected):
+                extract(dict(done=done, done_reason=reason, message={}), {"max_tokens": 20})
+
+    def test_no_false_truncation(self):
+        info = {"max_tokens": 20}
+        self.assertEqual(extract(dict(done=True, done_reason="stop", eval_count=20,
+                                     message={"content":"ok"}), info), "ok")
+        self.assertIsNone(info["thinking_tokens"])
+
+    def test_single_attempt_default(self):
+        self.reason = "length"
+        with self.assertRaises(GenerationTruncated) as caught:
+            self.lab.run("python_engineer", "segredo", 16384)
+        self.assertEqual(self.limits, [6144])
+        event = json.loads(logfile().read_text())
+        self.assertEqual(event, caught.exception.metrics)
+        self.assertTrue(event["thinking_present"])
+        for private in ("interno", "segredo", "oito"):
+            self.assertNotIn(private, str(event))
+
+    def test_retry_recovers(self):
+        self.reason = iter(["length", "stop"])
+        result = self.lab.run("debugger", "teste", 16384, retry_on_length=True)
+        self.assertEqual(self.limits, [6144, 8192])
+        first, second = map(json.loads, logfile().read_text().splitlines())
+        self.assertEqual(result["retry_of"], first["id"])
+        self.assertTrue(second["ok"])
+        self.assertFalse(first["ok"])
+        self.assertFalse(self.rows)
+
+    def test_retry_stops(self):
+        self.reason = "length"
+        with self.assertRaises(GenerationTruncated) as caught:
+            self.lab.run("debugger", "teste", 16384, max_tokens=1024, retry_on_length=True)
+        self.assertEqual(self.limits, [1024, 2048])
+        self.assertFalse(caught.exception.metrics["retryable"])
+        self.assertFalse(self.rows)
+
+    def test_no_retry_at_cap(self):
+        self.reason = "length"
+        with self.assertRaises(GenerationTruncated):
+            self.lab.run("debugger", "teste", 16384, max_tokens=8192, retry_on_length=True)
+        self.assertEqual(self.limits, [8192])
 
     def test_lock(self):
         with exclusive(), self.assertRaises(RuntimeError):

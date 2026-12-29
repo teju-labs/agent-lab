@@ -1,4 +1,4 @@
-# Agent Lab 0.2.0
+# Agent Lab 0.2.1
 
 Coordenação pelo Codex CLI, inferência no Ollama local. Linux, Python 3.11+, uv. O servidor MCP stdio expõe lab_status e delegate. Os especialistas recebem texto, sem shell ou acesso direto ao repositório. A decisão de aplicar mudanças continua com o coordenador.
 
@@ -11,13 +11,20 @@ bash iniciar.sh
 bash codex-lab
 ```
 
-O primeiro comando sincroniza dependências, roda a suíte offline, consulta o servidor e chama os dois modelos em sequência. O segundo registra o MCP somente nessa sessão. Confirme a versão 0.2.0 por lab_status. Selecione o coordenador em /model. Para abrir a partir de outro repositório use bash ~/Coding/agent-lab/codex-lab na pasta dele. O AGENTS.md do laboratório se aplica ao seu próprio diretório. Em outro repositório passe explicitamente o protocolo desejado.
+O primeiro comando sincroniza dependências, roda a suíte offline, consulta o servidor e chama os dois modelos em sequência. O segundo registra o MCP somente nessa sessão. Confirme a versão 0.2.1 por lab_status. Selecione o coordenador em /model. Para abrir a partir de outro repositório use bash ~/Coding/agent-lab/codex-lab na pasta dele. O AGENTS.md do laboratório se aplica ao seu próprio diretório. Em outro repositório passe explicitamente o protocolo desejado.
 
-## Validação E03 para colar no Codex
+## Validação E03c
 
-> Use exclusivamente o MCP agent_lab. Consulte lab_status e confirme versão 0.2.0. Faça duas chamadas sequenciais de delegate com role=python_engineer e context=32768. Na primeira use model=oss e reasoning=medium. Na segunda use model=qwen e reasoning=off. Envie exatamente a mesma tarefa aos dois sem revelar a primeira resposta. Tarefa: “Proponha uma função Python tipada que receba um iterável de páginas de Mapping com id str ou int. Retorne IDs presentes em páginas distintas. Ignore ausentes e nulos. Trate repetição só na própria página como uma ocorrência. Preserve as entradas e aceite geradores.” Confira os resultados previstos para [[1,1],[1]], [[1,1],[]] e [[1],["1"]] usando registros com a chave id. Relate id da chamada, role, model, think, contexto, prompt_tokens, tokens_s, wall_s, vram_mib e gpu0_peak_mib. Se falhar, relate o erro sem substituir o modelo. Não altere arquivos nem execute propostas.
+Na raiz do projeto, com o serviço Ollama iniciado e ollama ps vazio, rode os comandos abaixo. Não é preciso iniciar o Codex. O script abre um cliente MCP local, verifica o servidor, solicita uma única proposta e imprime o resultado sem executar o Python gerado. O contrato foi reconstruído a partir do texto enviado no E03b. Compare os 401 tokens de entrada registrados na época. Igualdade de contagens não prova igualdade textual.
 
-Gabarito independente em Python: {1}, set(), set(). As instruções de perfil devem ser idênticas. Modelo e nível de raciocínio ainda diferem. Uma única rodada não determina superioridade geral.
+```bash
+uv sync
+uv run python -m unittest discover -s tests -v
+uv run python e03c.py
+uv run python lab.py stats | tail -n 1
+```
+
+O E03c usa python_engineer, OSS medium, janela 32768, temperatura 0 e seed 42. O teto passa de 3072 para 6144. Nenhuma segunda tentativa é permitida nesse experimento. Uma resposta completa ainda requer revisão do tipo de retorno, recorrência, entradas imutáveis e geradores. O comando iniciar.sh também roda o benchmark dos dois modelos, separado do E03c.
 
 ## Perfis e comandos
 
@@ -39,11 +46,18 @@ echo 'Investigue vazamento temporal em uma divisão aleatória de séries.' | uv
 uv run python lab.py stats
 ```
 
-bench usa o perfil test_engineer para os dois modelos. Com reasoning explícito selecione um modelo. Contextos 8192, 16384, 32768 e 65536. A janela configurada não mede a qualidade de recuperação em contexto longo. A entrada tem limite conservador de min(contexto - 4096, 32000) bytes. A saída tem teto de 3072 tokens incluindo raciocínio. Se truncar, reduza o escopo ou o esforço.
+bench usa o perfil test_engineer para os dois modelos. Com reasoning explícito selecione um modelo. Contextos 8192, 16384, 32768 e 65536. A janela configurada não mede a qualidade de recuperação em contexto longo. A entrada aceita até min(contexto − max_tokens − 1024, 32000) bytes. Essa estimativa conserva espaço para a geração e o perfil. Se a reserva não couber, selecione uma janela maior ou reduza o teto.
+
+## Orçamento e falhas
+
+- OSS low, medium e high usam 4096, 6144 e 8192 tokens. Qwen off e on usam 3072 e 6144. O orçamento inclui raciocínio. Use --max-tokens na CLI ou max_tokens no delegate para escolher de 1 a 8192.
+- A repetição fica desativada por padrão. --retry-on-length ou retry_on_length=true permite apenas uma nova tentativa com o dobro do orçamento, limitado a 8192 e à janela disponível. Só ocorre se done_reason for length e houver como aumentar o limite. Cada tentativa tem ID próprio. retry_of aponta para a primeira. Nenhum modelo pago é chamado.
+- GenerationTruncated indica length, mesmo com conteúdo parcial. IncompleteResponse indica geração incompleta ou motivo inesperado. EmptyResponse indica conteúdo final vazio após término normal. A CLI escreve falhas em stderr e sai com código 1. O MCP sinaliza erro com dados JSON na mensagem. Erros de validação anteriores à medição não têm ID.
+- budget_utilization divide eval_count por max_tokens. answer_present e thinking_present indicam presença de texto. thinking_tokens fica nulo sem contador explícito thinking_count. O texto de raciocínio nunca é registrado. A versão 0.2.0 não registrava done_reason. Atingir o teto sozinho não prova truncamento.
 
 ## Observabilidade e limites
 
-- stats mostra as últimas 20 linhas de $XDG_STATE_HOME/agent-lab/metrics.jsonl (padrão ~/.local/state/agent-lab/metrics.jsonl). O log contém métricas, UTC, identificação de chamada e classe de falha. Omite conteúdo de entradas, respostas e mensagens de erro. Falhas anteriores à aquisição da trava não são registradas. A retenção é local, sem rotação automática.
+- stats mostra as últimas 20 linhas de $XDG_STATE_HOME/agent-lab/metrics.jsonl (padrão ~/.local/state/agent-lab/metrics.jsonl). O log contém métricas, UTC, identificação de chamada e classe de falha. Omite conteúdo de entradas, respostas e mensagens de erro. A medição começa antes da tentativa de obter a trava. A retenção é local, sem rotação automática.
 - vram_mib vem de size_vram do Ollama. gpu0_peak_mib é o máximo observado na placa NVIDIA 0 inteira, incluindo outros processos, amostrado aproximadamente a cada 0,5 s. Não é o pico contínuo. null indica ausência de amostras. Para desligar use AGENT_LAB_GPU_MONITOR=0.
 - seconds mede pré-carga até a conferência após geração. wall_s inclui verificação inicial e descarga, excluindo transporte MCP. tokens_s usa a duração da geração informada pelo Ollama. prompt_tokens vem de prompt_eval_count e pode faltar.
 - Duas conferências exigem size_vram igual a size e contexto correto. A pré-carga vazia pode tentar alocação parcial. Nesse caso a tarefa não é enviada. A trava serializa instâncias por usuário, sem controlar outros clientes. Se ocupado, consulte ollama ps e aguarde. Em caso de erro de conexão, confira systemctl status ollama. A inferência usa 127.0.0.1:11434 sem proxy ou redirecionamento.
