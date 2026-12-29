@@ -9,7 +9,7 @@ from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 FIELDS = ("max_tokens", "budget_utilization", "done", "done_reason", "answer_present",
           "thinking_present", "thinking_tokens", "retryable", "attempt", "retry_of",
           "model", "role", "context", "think", "vram_mib", "seconds", "tokens",
