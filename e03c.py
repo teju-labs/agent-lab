@@ -51,15 +51,15 @@ async def experiment(session):
     if status.isError:
         raise RuntimeError(status.content[0].text)
     info = json.loads(status.content[0].text)
-    if info["version"] != "0.2.1" or not info["installed"].get(MODEL) or info["running"]:
-        raise RuntimeError("Confira versão 0.2.1, ollama list e ollama ps. Nenhuma geração solicitada.")
+    if info["version"] != "0.3.0" or not info["installed"].get(MODEL) or info["running"]:
+        raise RuntimeError("Confira versão 0.3.0, ollama list e ollama ps. Nenhuma geração solicitada.")
     result = await session.call_tool("delegate", dict(
         role="python_engineer", task=TASK, context=32768, model="oss", reasoning="medium",
         max_tokens=6144, retry_on_length=False))
     if result.isError:
         raise RuntimeError(result.content[0].text)
     data = json.loads(result.content[0].text)
-    expected = dict(ok=True, version="0.2.1", model=MODEL, role="python_engineer", think="medium",
+    expected = dict(ok=True, version="0.3.0", model=MODEL, role="python_engineer", think="medium",
                     context=32768, max_tokens=6144, temperature=0, seed=42, attempt=1)
     if any(data.get(k) != v for k, v in expected.items()) or not data.get("proposal"):
         raise RuntimeError("Resposta sem proposta ou configuração divergente. Verifique lab.py stats.")

@@ -1,8 +1,8 @@
 # O perfil define a tarefa. Qualquer perfil aceita os dois modelos.
 # Nível OSS: low, medium ou high. Para Qwen, use true ou false.
 [python_engineer]
-model = "oss"
-oss = "medium"
+model = "qwen"
+oss = "low"
 qwen = false
 prompt = "Proponha a menor implementação Python tipada que preserve o contrato. Respeite abstrações como Mapping, iteráveis de passagem única e imutabilidade. Explique custo e um caso que refutaria a solução."
 

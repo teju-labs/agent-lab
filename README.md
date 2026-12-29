@@ -1,4 +1,4 @@
-# Agent Lab 0.2.1
+# Agent Lab 0.3.0
 
 Coordenação pelo Codex CLI, inferência no Ollama local. Linux, Python 3.11+, uv. O servidor MCP stdio expõe lab_status e delegate. Os especialistas recebem texto, sem shell ou acesso direto ao repositório. A decisão de aplicar mudanças continua com o coordenador.
 
@@ -11,7 +11,7 @@ bash iniciar.sh
 bash codex-lab
 ```
 
-O primeiro comando sincroniza dependências, roda a suíte offline, consulta o servidor e chama os dois modelos em sequência. O segundo registra o MCP somente nessa sessão. Confirme a versão 0.2.1 por lab_status. Selecione o coordenador em /model. Para abrir a partir de outro repositório use bash ~/Coding/agent-lab/codex-lab na pasta dele. O AGENTS.md do laboratório se aplica ao seu próprio diretório. Em outro repositório passe explicitamente o protocolo desejado.
+O primeiro comando sincroniza dependências, roda a suíte offline, consulta o servidor e chama os dois modelos em sequência. O segundo registra o MCP somente nessa sessão. Confirme a versão 0.3.0 por lab_status. Selecione o coordenador em /model. Para abrir a partir de outro repositório use bash ~/Coding/agent-lab/codex-lab na pasta dele. O AGENTS.md do laboratório se aplica ao seu próprio diretório. Em outro repositório passe explicitamente o protocolo desejado.
 
 ## Validação E03c
 
@@ -32,9 +32,9 @@ Edite profiles.toml e reabra a sessão. Defaults propostos para esta fase:
 
 | Modelo | Perfil | think |
 |---|---|---|
-| oss | python_engineer, sql_engineer, test_engineer, debugger, research_assistant, data_scientist | medium |
+| oss | sql_engineer, test_engineer, debugger, research_assistant, data_scientist | medium |
 | oss | statistician | high |
-| qwen | automation_engineer, code_reviewer | off |
+| qwen | python_engineer, automation_engineer, code_reviewer | off |
 
 As chaves model e reasoning são opcionais em delegate. Use oss para gpt-oss:20b (low, medium, high) ou qwen para qwen3.5:9b-q4_K_M (on, off). A troca preserva o texto do perfil. Nenhum fallback automático. O laboratório envia seed 42 e temperatura zero, sem garantia de determinismo entre máquinas.
 
@@ -66,3 +66,31 @@ bench usa o perfil test_engineer para os dois modelos. Com reasoning explícito 
 ## Registro dos experimentos anteriores
 
 E01 e E02 são dados observados no desktop na versão 0.1.0 com janela 32768. Ambos tiveram duas delegações bem-sucedidas. E01 teve Qwen implementando e OSS revisando (35,16 s acumulados no MCP). E02 inverteu as funções (43,26 s). Os perfis, instruções e entradas variaram. Esses tempos não constituem uma comparação controlada. A versão 0.2.0 permite repetir o perfil, mantendo a entrada fixa.
+
+## Equipe híbrida 0.3.0
+
+O modo clássico codex-lab continua disponível. Para ativar a equipe em um projeto Git, rode na raiz do Agent Lab com o Codex CLI autenticado e Ollama disponível.
+
+```bash
+uv sync
+uv run python -m unittest discover -s tests -v
+uv run python team.py install ~/Coding/ARGOS
+uv run python team.py check ~/Coding/ARGOS
+uv run python team.py smoke ~/Coding/ARGOS
+```
+
+install cria três TOMLs em .codex/agents/ do destino. Mantém os demais perfis e recusa conflitos de nome de arquivo. Confira se a pasta fica ignorada pelo Git quando o projeto exigir. Para remover, exclua somente os arquivos criados nessa instalação, após verificar se foram editados. check verifica arquivos locais. Se houver aviso de confiança no projeto, confira a pasta antes de continuar.
+
+smoke abre Sol em modo somente leitura com um pedido sintético para Luna, Qwen e uma revisão separada pelo Sol. Verifique os registros de delegação e o ID MCP. Não use dados privados. O modo híbrido consome franquia do Codex e o coordenador recebe a proposta local. As escolhas de roteamento são instruções ao coordenador. Os agentes herdam permissões da sessão. Um papel separado não garante independência estatística ou isolamento. O teste não chama Astra por desenho. Confirme a disponibilidade dos modelos na sua conta.
+
+Após validar, encerre a sessão de teste e rode:
+
+```bash
+uv run python team.py start ~/Coding/ARGOS
+```
+
+Peça explicitamente a equipe híbrida para a tarefa desejada. Sol coordena. lab_triage usa Luna para o contrato, lab_review usa Sol para uma revisão separada e lab_architect usa Astra para impasses. Os especialistas locais passam pelo MCP. O coordenador deve revisar toda proposta antes de usar. O protocolo inicial vale para esta conversa. Em outra conversa abra novamente pelo lançador.
+
+Sugestão para a primeira tarefa: “Use a equipe híbrida para verificar os pré-requisitos de A05. Leia o AGENTS.md e o Handbook local. Confira se A04 já foi integrada, identifique a base e proponha critérios de aceite. Apenas diagnóstico, sem editar, trocar branch, publicar ou executar propostas.”
+
+O padrão de python_engineer agora é Qwen off. Para OSS nesse perfil, o padrão é low. Os perfis estatísticos continuam experimentais. O script e03c.py mantém a configuração explícita original medium para comparação histórica. Não é necessário rodá-lo na instalação.

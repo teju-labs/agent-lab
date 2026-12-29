@@ -112,7 +112,7 @@ class Tests(unittest.TestCase):
     def test_single_attempt_default(self):
         self.reason = "length"
         with self.assertRaises(GenerationTruncated) as caught:
-            self.lab.run("python_engineer", "segredo", 16384)
+            self.lab.run("python_engineer", "segredo", 16384, "oss", "medium")
         self.assertEqual(self.limits, [6144])
         event = json.loads(logfile().read_text())
         self.assertEqual(event, caught.exception.metrics)

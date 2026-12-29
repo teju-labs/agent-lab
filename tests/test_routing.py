@@ -26,7 +26,7 @@ class Routing(unittest.TestCase):
 
     def test_defaults(self):
         self.assertEqual(resolve("statistician")[1], "high")
-        self.assertEqual(resolve("python_engineer")[:2], (MODELS["oss"], "medium"))
+        self.assertEqual(resolve("python_engineer")[:2], (MODELS["qwen"], False))
         self.assertEqual(resolve("code_reviewer")[:2], (MODELS["qwen"], False))
 
     def test_reject_invalid(self):
@@ -101,7 +101,7 @@ with patch.object(lab,"client",mock_client):
                 async with ClientSession(*streams) as session:
                     await session.initialize()
                     status = await session.call_tool("lab_status", {})
-                    self.assertEqual(json.loads(status.content[0].text)["version"], "0.2.1")
+                    self.assertEqual(json.loads(status.content[0].text)["version"], "0.3.0")
                     for model, level in [("qwen", "on"), ("oss", "high")]:
                         result = await session.call_tool("delegate", dict(
                             role="python_engineer", task="synthetic-input", model=model, reasoning=level))
@@ -136,8 +136,8 @@ class Experiment(unittest.IsolatedAsyncioTestCase):
 
         session = AsyncMock()
         session.call_tool.side_effect = [
-            response(version="0.2.1", installed={e03c.MODEL: True}, running=[]),
-            response(ok=True, version="0.2.1", model=e03c.MODEL, role="python_engineer", think="medium",
+            response(version="0.3.0", installed={e03c.MODEL: True}, running=[]),
+            response(ok=True, version="0.3.0", model=e03c.MODEL, role="python_engineer", think="medium",
                      context=32768, max_tokens=6144, temperature=0, seed=42, attempt=1,
                      proposal="synthetic", prompt_tokens=401)]
         result = await e03c.experiment(session)
