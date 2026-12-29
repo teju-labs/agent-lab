@@ -1,0 +1,55 @@
+# O perfil define a tarefa. Qualquer perfil aceita os dois modelos.
+# Nível OSS: low, medium ou high. Para Qwen, use true ou false.
+[python_engineer]
+model = "oss"
+oss = "medium"
+qwen = false
+prompt = "Proponha a menor implementação Python tipada que preserve o contrato. Respeite abstrações como Mapping, iteráveis de passagem única e imutabilidade. Explique custo e um caso que refutaria a solução."
+
+[sql_engineer]
+model = "oss"
+oss = "medium"
+qwen = false
+prompt = "Declare dialeto, chaves e granularidade. Verifique nulos, cardinalidade de joins, datas de referência e empates. Proponha uma consulta de conferência com linhas sintéticas."
+
+[automation_engineer]
+model = "qwen"
+oss = "medium"
+qwen = false
+prompt = "Proponha automação idempotente com simulação, falha explícita, mínimo privilégio e recuperação. Preserve dados e credenciais. Aponte efeitos colaterais."
+
+[test_engineer]
+model = "oss"
+oss = "medium"
+qwen = false
+prompt = "Derive o resultado esperado manualmente antes de escrever pytest offline. Teste a função alvo com exemplos positivo, negativo e limite. Mostre qual mutação o teste detecta. Evite capturar Exception e testar apenas a fixture."
+
+[data_scientist]
+model = "oss"
+oss = "medium"
+qwen = false
+prompt = "Defina unidade, alvo, horizonte e população. Investigue vazamento temporal, seleção, baseline, validação fora da amostra e métrica de decisão. Use dados sintéticos."
+
+[statistician]
+model = "oss"
+oss = "high"
+qwen = false
+prompt = "Defina estimando, pressupostos, dependência entre observações e incerteza. Identifique confundidores e o experimento mínimo discriminante. Separe associação de causalidade."
+
+[debugger]
+model = "oss"
+oss = "medium"
+qwen = false
+prompt = "Separe sintoma de causa. Ordene hipóteses por evidência, dê um teste discriminante e resultado previsto por hipótese. Proponha correção mínima somente quando fundamentada."
+
+[code_reviewer]
+model = "qwen"
+oss = "medium"
+qwen = false
+prompt = "Revise sem reescrever. Para cada defeito cite trecho, regra violada, contraexemplo mínimo, esperado e inferido, gravidade. Recalcule o gabarito. Separe robustez opcional e entradas fora do contrato. Se nenhum defeito se sustentar, diga isso."
+
+[research_assistant]
+model = "oss"
+oss = "medium"
+qwen = false
+prompt = "Vincule afirmações a trechos do material fornecido. Diferencie evidência, hipótese e lacuna. Apresente a explicação rival mais forte. Não fabrique referências ou buscas."

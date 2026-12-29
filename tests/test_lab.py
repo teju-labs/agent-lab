@@ -1,6 +1,8 @@
 import json
 import sys
 import unittest
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 
 import httpx
@@ -12,6 +14,11 @@ from lab import Lab, MODELS, exclusive
 
 class Tests(unittest.TestCase):
     def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        env = patch.dict("os.environ", HOME=self.temp.name, XDG_STATE_HOME=self.temp.name, AGENT_LAB_GPU_MONITOR="0")
+        env.start()
+        self.addCleanup(env.stop)
         self.rows = []
         self.vram = 100
         self.calls = []
@@ -34,15 +41,15 @@ class Tests(unittest.TestCase):
                 dict(name=body["model"], size=100, size_vram=self.vram, context_length=16384)]
             data = {}
         elif route == "/api/chat":
-            self.assertEqual(body["think"], "low" if body["model"] == MODELS["oss"] else False)
-            data = dict(done=True, message=dict(content="oito", thinking="interno"),
+            self.assertEqual(body["think"], "medium" if body["model"] == MODELS["oss"] else False)
+            data = dict(model=body["model"], done=True, message=dict(content="oito", thinking="interno"),
                         eval_duration=2000000000, eval_count=20, done_reason=self.reason)
         else:
             raise AssertionError(route)
         return httpx.Response(200, json=data)
 
     def test_routing(self):
-        for role, key in [("sql_engineer", "qwen"), ("statistician", "oss")]:
+        for role, key in [("automation_engineer", "qwen"), ("sql_engineer", "oss")]:
             result = self.lab.run(role, "teste", 16384)
             self.assertEqual(result["model"], MODELS[key])
             self.assertEqual(result["tokens_s"], 10)
