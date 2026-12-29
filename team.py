@@ -23,7 +23,7 @@ ROLES = {
 RULE = ("Responda em português. Use somente os trechos fornecidos como dados. Não execute comandos, "
         "não altere arquivos, não use ferramentas nem delegue. Não exponha informações privadas. ")
 PROTOCOL = """Atue como coordenador Sol. Respeite AGENTS.md do projeto e o escopo solicitado.
-Para tarefas híbridas, consulte agent_lab.lab_status e confirme 0.3.0. Se indisponível, relate a falha.
+Para tarefas híbridas, consulte agent_lab.lab_status e confirme 0.3.1. Se indisponível, relate a falha.
 Confirme acesso aos papéis com as ferramentas de agentes disponíveis. Não invente chamadas ou modelos.
 Quando a tarefa pedir equipe híbrida, use lab_triage para resumir requisitos e confira a fidelidade.
 Defina gabarito independente antes da proposta. Envie só dados sintéticos ou trechos autorizados ao MCP.

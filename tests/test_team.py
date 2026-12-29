@@ -19,7 +19,7 @@ class Team(unittest.TestCase):
 
     def test_preserve(self):
         self.folder.mkdir(parents=True)
-        other = self.folder / "argos_mapper.toml"
+        other = self.folder / "existing_mapper.toml"
         other.write_text("original")
         self.assertEqual(configure(self.root, True), 3)
         self.assertEqual(configure(self.root, True), 0)
