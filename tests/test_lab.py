@@ -27,8 +27,12 @@ class Tests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.rows = []
+        self.size = 100
         self.vram = 100
+        self.observed_context = 16384
+        self.post_chat_vram = None
         self.calls = []
+        self.chats = []
         self.reason = "stop"
         self.limits = []
         conn = httpx.Client(base_url="http://127.0.0.1:11434/api/",
@@ -41,18 +45,26 @@ class Tests(unittest.TestCase):
         self.calls.append(route)
         body = json.loads(req.content or b"{}")
         if route == "/api/tags":
-            data = {"models": [{"name": m} for m in MODELS.values()]}
+            data = {"models": [{"name": m} for m in ("qwen3.5:9b-q4_K_M", "gpt-oss:20b", "qwen3-coder:30b")]}
         elif route == "/api/ps":
             data = {"models": self.rows}
         elif route == "/api/generate":
             self.rows = [] if body["keep_alive"] == 0 else [
-                dict(name=body["model"], size=100, size_vram=self.vram, context_length=16384)]
+                dict(name=body["model"], size=self.size, size_vram=self.vram,
+                     context_length=(body["options"]["num_ctx"] if self.observed_context is None
+                                     else self.observed_context))]
             data = {}
         elif route == "/api/chat":
+            self.chats.append(body)
             self.limits.append(body["options"]["num_predict"])
-            self.assertEqual(body["think"], "medium" if body["model"] == MODELS["oss"] else False)
-            if body["model"] == "qwen3.5:9b-q4_K_M":
+            if body["model"] == "qwen3-coder:30b":
+                self.assertNotIn("think", body)
+            elif body["model"] == "qwen3.5:9b-q4_K_M":
                 self.assertIs(body["think"], False)
+            else:
+                self.assertEqual(body["think"], "medium" if body["model"] == MODELS["oss"] else False)
+            if self.post_chat_vram is not None:
+                self.rows[0]["size_vram"] = self.post_chat_vram
             data = dict(model=body["model"], done=True, message=dict(content="oito", thinking="interno"),
                         eval_duration=2000000000, eval_count=20, done_reason=next(self.reason) if not isinstance(self.reason, str) else self.reason)
         else:
@@ -69,15 +81,17 @@ class Tests(unittest.TestCase):
 
     def test_partial(self):
         self.vram = 90
-        with self.assertRaisesRegex(RuntimeError, "GPU"):
-            self.lab.run("debugger", "teste", 16384)
+        for backend in ("qwen", "oss"):
+            with self.subTest(backend=backend), self.assertRaisesRegex(RuntimeError, "GPU"):
+                self.lab.run("debugger", "teste", 16384, backend)
+            self.assertFalse(self.rows)
         self.assertNotIn("/api/chat", self.calls)
-        self.assertFalse(self.rows)
 
     def test_busy(self):
         self.rows.append({"name": "outro"})
-        with self.assertRaisesRegex(RuntimeError, "ocupado"):
-            self.lab.run("debugger", "teste", 16384)
+        for backend in (None, "coder"):
+            with self.subTest(backend=backend), self.assertRaisesRegex(RuntimeError, "ocupado"):
+                self.lab.run("debugger", "teste", 16384, backend)
         self.assertNotIn("/api/generate", self.calls)
 
     def test_context(self):
@@ -152,8 +166,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.limits, [8192])
 
     def test_lock(self):
-        with exclusive(), self.assertRaises(RuntimeError):
-            self.lab.run("debugger", "teste", 16384)
+        with exclusive():
+            for backend in (None, "coder"):
+                with self.subTest(backend=backend), self.assertRaisesRegex(RuntimeError, "Agent Lab ocupado"):
+                    self.lab.run("debugger", "teste", 16384, backend)
+        self.assertEqual(self.calls, [])
 
     def test_limits(self):
         with self.assertRaises(ValueError):
@@ -169,6 +186,118 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Entrada extensa"):
             self.lab.run("debugger", accepted + "éé", 16384, max_tokens=6000)
         self.assertEqual(self.calls, [])
+
+    def test_coder_contexts_and_default_payload(self):
+        self.observed_context = None
+        for ctx in (8192, 16384, 32768, 65536):
+            with self.subTest(ctx=ctx):
+                result = self.lab.run("python_engineer", "synthetic", ctx, "coder")
+                self.assertEqual(result["max_tokens"], 4096)
+                self.assertEqual(result["context"], ctx)
+                self.assertEqual(self.chats[-1]["model"], "qwen3-coder:30b")
+                self.assertNotIn("think", self.chats[-1])
+                self.assertEqual(self.chats[-1]["options"],
+                                 dict(num_ctx=ctx, num_predict=4096, temperature=0, seed=42))
+                self.assertFalse(self.rows)
+
+    def test_coder_rejects_invalid_options_before_http(self):
+        for ctx, kwargs, error in (
+            (12288, {}, "contexto"),
+            (8192, {"max_tokens": 8192}, "Entrada extensa"),
+            *((32768, {"reasoning": level}, "Nível inválido")
+              for level in ("off", "on", "low", "medium", "high", "", "unknown")),
+            *((32768, {"max_tokens": limit}, "entre 1 e 8192")
+              for limit in (0, -1, True, 2.5, 8193)),
+        ):
+            with self.subTest(ctx=ctx, kwargs=kwargs), self.assertRaisesRegex(ValueError, error):
+                self.lab.run("python_engineer", "synthetic", ctx, "coder", **kwargs)
+        self.assertEqual(self.calls, [])
+        self.assertFalse(logfile().exists())
+
+    def test_coder_accepts_budget_override_at_ceiling(self):
+        self.reason = "length"
+        with self.assertRaises(GenerationTruncated) as error:
+            self.lab.run("python_engineer", "synthetic", 16384, "coder",
+                         max_tokens=8192, retry_on_length=True)
+        self.assertEqual(self.limits, [8192])
+        self.assertFalse(error.exception.metrics["retryable"])
+
+    def test_coder_input_byte_limit_at_largest_context(self):
+        self.observed_context = 65536
+        self.lab.run("python_engineer", "é" * 16000, 65536, "coder")
+        self.calls.clear()
+        with self.assertRaisesRegex(ValueError, "Entrada extensa"):
+            self.lab.run("python_engineer", "é" * 16000 + "x", 65536, "coder")
+        self.assertEqual(self.calls, [])
+
+    def test_coder_retry_opt_in_and_metrics(self):
+        self.reason = iter(("length", "length", "stop"))
+        with self.assertRaises(GenerationTruncated) as error:
+            self.lab.run("python_engineer", "synthetic", 16384, "coder")
+        self.assertEqual(self.limits, [4096])
+        result = self.lab.run("python_engineer", "synthetic", 16384, "coder", retry_on_length=True)
+        default, first, second = map(json.loads, logfile().read_text().splitlines())
+        self.assertEqual(self.limits, [4096, 4096, 8192])
+        self.assertEqual(len({default["id"], first["id"], second["id"]}), 3)
+        self.assertEqual(default["id"], error.exception.metrics["id"])
+        for event in (default, first, second):
+            self.assertIsNone(event["think"])
+            self.assertEqual(event["model"], "qwen3-coder:30b")
+            self.assertEqual(event["role"], "python_engineer")
+            self.assertEqual(event["context"], 16384)
+            self.assertEqual(event["tokens"], 20)
+            self.assertEqual(event["tokens_s"], 10)
+            self.assertGreaterEqual(event["seconds"], 0)
+            self.assertTrue(event["done"])
+        for event in (default, first):
+            self.assertEqual(event["max_tokens"], 4096)
+            self.assertEqual(event["done_reason"], "length")
+            self.assertFalse(event["ok"])
+            self.assertTrue(event["retryable"])
+            self.assertEqual(event["attempt"], 1)
+            self.assertIsNone(event["retry_of"])
+        self.assertEqual(second["id"], result["id"])
+        self.assertEqual(second["max_tokens"], 8192)
+        self.assertEqual(second["done_reason"], "stop")
+        self.assertTrue(second["ok"])
+        self.assertFalse(second["retryable"])
+        self.assertEqual(second["attempt"], 2)
+        self.assertEqual(second["retry_of"], first["id"])
+        self.assertFalse(self.rows)
+
+    def test_coder_allows_hybrid_with_gpu_residency(self):
+        self.size = 15000 * 2**20
+        self.vram = 14619 * 2**20
+        result = self.lab.run("python_engineer", "synthetic", 16384, "coder")
+        self.assertEqual(result["vram_mib"], 14619)
+        self.assertEqual(self.calls, ["/api/tags", "/api/ps", "/api/generate",
+                                     "/api/ps", "/api/chat", "/api/ps",
+                                     "/api/generate", "/api/ps"])
+        self.assertFalse(self.rows)
+
+    def test_coder_rejects_invalid_gpu_residency(self):
+        for vram in (None, 0, -1, 101, "90", True):
+            self.calls.clear()
+            self.vram = vram
+            with self.subTest(vram=vram), self.assertRaisesRegex(RuntimeError, "GPU"):
+                self.lab.run("python_engineer", "synthetic", 16384, "coder")
+            self.assertNotIn("/api/chat", self.calls)
+            self.assertFalse(self.rows)
+
+    def test_coder_checks_gpu_after_chat_and_unloads_on_failure(self):
+        self.vram = 90
+        self.post_chat_vram = 0
+        with self.assertRaisesRegex(RuntimeError, "GPU"):
+            self.lab.run("python_engineer", "synthetic", 16384, "coder")
+        self.assertEqual(self.limits, [4096])
+        self.assertFalse(self.rows)
+
+    def test_coder_rejects_wrong_observed_context_and_unloads(self):
+        self.vram = 90
+        with self.assertRaisesRegex(RuntimeError, "Contexto"):
+            self.lab.run("python_engineer", "synthetic", 32768, "coder")
+        self.assertNotIn("/api/chat", self.calls)
+        self.assertFalse(self.rows)
 
 
 class RegistryTransport(unittest.TestCase):
@@ -253,7 +382,7 @@ class Cli(unittest.TestCase):
         with patch.object(sys, "argv", ["lab.py", "--help"]), redirect_stdout(out), self.assertRaises(SystemExit) as exc:
             lab.main()
         self.assertEqual(exc.exception.code, 0)
-        self.assertIn("--model {qwen,oss}", out.getvalue())
+        self.assertIn("--model {qwen,oss,coder}", out.getvalue())
         self.assertIn("--reasoning {low,medium,high,off,on}", out.getvalue())
         self.assertIn("--ctx {8192,16384,32768,65536}", out.getvalue())
 
@@ -262,8 +391,20 @@ class Cli(unittest.TestCase):
                 patch.object(Lab, "run", return_value={}) as run, redirect_stdout(StringIO()):
             lab.main()
         self.assertEqual([call.args[2:] for call in run.call_args_list],
-                         [(32768, "qwen", None, None, False), (32768, "oss", None, None, False)])
-        self.assertEqual([call.args[0] for call in run.call_args_list], ["test_engineer", "test_engineer"])
+                         [(32768, "qwen", None, None, False), (32768, "oss", None, None, False),
+                          (32768, "coder", None, None, False)])
+        self.assertEqual([call.args[0] for call in run.call_args_list], ["test_engineer"] * 3)
+
+    def test_explicit_coder_for_ask_and_bench(self):
+        for action in ("ask", "bench"):
+            with self.subTest(action=action), \
+                    patch.object(sys, "argv", ["lab.py", action, "--model", "coder"]), \
+                    patch.object(sys, "stdin", StringIO("synthetic")), \
+                    patch.object(lab, "client", return_value=nullcontext()), \
+                    patch.object(Lab, "run", return_value={}) as run, redirect_stdout(StringIO()):
+                lab.main()
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[2:], (32768, "coder", None, None, False))
 
     def test_bench_reasoning_requires_model(self):
         out = StringIO()

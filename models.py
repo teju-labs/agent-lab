@@ -26,6 +26,7 @@ class ModelSpec:
     default_level: str | None = None
     base_budget: int | None = None
     requires_profile_level: bool = False
+    allows_hybrid: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "contexts", tuple(self.contexts))
@@ -44,6 +45,8 @@ class ModelSpec:
 
         if type(self.requires_profile_level) is not bool:
             raise ValueError(f"Override de perfil inválido para {self.alias}.")
+        if type(self.allows_hybrid) is not bool:
+            raise ValueError(f"Configuração de residência híbrida inválida para {self.alias}.")
         if self.levels:
             if any(type(level) is not ReasoningLevel for level in self.levels):
                 raise ValueError(f"Níveis de reasoning inválidos para {self.alias}.")
@@ -148,5 +151,9 @@ REGISTRY = ModelRegistry((
         levels=(ReasoningLevel("low", "low", 4096), ReasoningLevel("medium", "medium", 6144),
                 ReasoningLevel("high", "high", 8192)),
         default_level="medium", requires_profile_level=True,
+    ),
+    ModelSpec(
+        alias="coder", tag="qwen3-coder:30b", max_output=8192,
+        base_budget=4096, allows_hybrid=True,
     ),
 ))
