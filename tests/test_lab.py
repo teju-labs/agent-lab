@@ -1,11 +1,11 @@
 import json
 import sys
-import unittest
 import tempfile
+import unittest
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
-from unittest.mock import patch
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 from mcp import ClientSession, StdioServerParameters
@@ -13,17 +13,30 @@ from mcp.client.stdio import stdio_client
 
 import lab
 import routing
-from lab import Lab, MODELS, exclusive, extract, EmptyResponse, GenerationTruncated, IncompleteResponse
+from lab import (
+    MODELS,
+    EmptyResponse,
+    GenerationTruncated,
+    IncompleteResponse,
+    Lab,
+    exclusive,
+    extract,
+)
+from metrics import logfile
 from models import ModelRegistry, ModelSpec
 from routing import budget
-from metrics import logfile
 
 
 class Tests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        env = patch.dict("os.environ", HOME=self.temp.name, XDG_STATE_HOME=self.temp.name, AGENT_LAB_GPU_MONITOR="0")
+        env = patch.dict(
+            "os.environ",
+            HOME=self.temp.name,
+            XDG_STATE_HOME=self.temp.name,
+            AGENT_LAB_GPU_MONITOR="0",
+        )
         env.start()
         self.addCleanup(env.stop)
         self.rows = []
@@ -37,8 +50,9 @@ class Tests(unittest.TestCase):
         self.chats = []
         self.reason = "stop"
         self.limits = []
-        conn = httpx.Client(base_url="http://127.0.0.1:11434/api/",
-                            transport=httpx.MockTransport(self.reply))
+        conn = httpx.Client(
+            base_url="http://127.0.0.1:11434/api/", transport=httpx.MockTransport(self.reply)
+        )
         self.addCleanup(conn.close)
         self.lab = Lab(conn)
 
@@ -51,10 +65,22 @@ class Tests(unittest.TestCase):
         elif route == "/api/ps":
             data = {"models": self.rows}
         elif route == "/api/generate":
-            self.rows = [] if body["keep_alive"] == 0 else [
-                dict(name=body["model"], size=self.size, size_vram=self.vram,
-                     context_length=(body["options"]["num_ctx"] if self.observed_context is None
-                                     else self.observed_context))]
+            self.rows = (
+                []
+                if body["keep_alive"] == 0
+                else [
+                    {
+                        "name": body["model"],
+                        "size": self.size,
+                        "size_vram": self.vram,
+                        "context_length": (
+                            body["options"]["num_ctx"]
+                            if self.observed_context is None
+                            else self.observed_context
+                        ),
+                    }
+                ]
+            )
             data = {}
         elif route == "/api/chat":
             self.chats.append(body)
@@ -68,8 +94,16 @@ class Tests(unittest.TestCase):
                 self.assertEqual(body["think"], self.oss_think)
             if self.post_chat_vram is not None:
                 self.rows[0]["size_vram"] = self.post_chat_vram
-            data = dict(model=body["model"], done=True, message=dict(content="oito", thinking="interno"),
-                        eval_duration=2000000000, eval_count=20, done_reason=next(self.reason) if not isinstance(self.reason, str) else self.reason)
+            data = {
+                "model": body["model"],
+                "done": True,
+                "message": {"content": "oito", "thinking": "interno"},
+                "eval_duration": 2000000000,
+                "eval_count": 20,
+                "done_reason": next(self.reason)
+                if not isinstance(self.reason, str)
+                else self.reason,
+            }
         else:
             raise AssertionError(route)
         return httpx.Response(200, json=data)
@@ -92,8 +126,12 @@ class Tests(unittest.TestCase):
                 ([], "gpt-oss:20b", "low", 4096),
                 (["--model", "qwen"], "qwen3.5:9b-q4_K_M", False, 3072),
             ):
-                with self.subTest(model=model), patch.object(sys, "argv", args + flags), \
-                        patch.object(sys, "stdin", StringIO("synthetic")), redirect_stdout(StringIO()) as out:
+                with (
+                    self.subTest(model=model),
+                    patch.object(sys, "argv", args + flags),
+                    patch.object(sys, "stdin", StringIO("synthetic")),
+                    redirect_stdout(StringIO()) as out,
+                ):
                     lab.main()
                     result = json.loads(out.getvalue())
                     self.assertIs(result["ok"], True)
@@ -106,9 +144,13 @@ class Tests(unittest.TestCase):
                     self.assertEqual(self.chats[-1]["options"]["num_predict"], limit)
 
             self.calls.clear()
-            with patch.object(sys, "argv", args + ["--model", "coder"]), \
-                    patch.object(sys, "stdin", StringIO("synthetic")), redirect_stdout(StringIO()) as out, \
-                    redirect_stderr(StringIO()) as err, self.assertRaises(SystemExit) as exc:
+            with (
+                patch.object(sys, "argv", args + ["--model", "coder"]),
+                patch.object(sys, "stdin", StringIO("synthetic")),
+                redirect_stdout(StringIO()) as out,
+                redirect_stderr(StringIO()) as err,
+                self.assertRaises(SystemExit) as exc,
+            ):
                 lab.main()
             self.assertEqual(exc.exception.code, 1)
             self.assertEqual(out.getvalue(), "")
@@ -144,9 +186,13 @@ class Tests(unittest.TestCase):
         self.assertFalse(self.rows)
 
     def test_generation_budgets(self):
-        for key, level, expected in [("oss", "low", 4096), ("oss", "medium", 6144),
-                                     ("oss", "high", 8192), ("qwen", True, 6144),
-                                     ("qwen", False, 3072)]:
+        for key, level, expected in [
+            ("oss", "low", 4096),
+            ("oss", "medium", 6144),
+            ("oss", "high", 8192),
+            ("qwen", True, 6144),
+            ("qwen", False, 3072),
+        ]:
             self.assertEqual(budget(MODELS[key], level, 32768, "t"), expected)
 
     def test_invalid_budget(self):
@@ -156,16 +202,28 @@ class Tests(unittest.TestCase):
         self.assertFalse(self.calls)
 
     def test_empty_incomplete_and_truncated(self):
-        for done, reason, expected in [(True, "stop", EmptyResponse),
-                                      (False, None, IncompleteResponse),
-                                      (True, "length", GenerationTruncated)]:
+        for done, reason, expected in [
+            (True, "stop", EmptyResponse),
+            (False, None, IncompleteResponse),
+            (True, "length", GenerationTruncated),
+        ]:
             with self.assertRaises(expected):
-                extract(dict(done=done, done_reason=reason, message={}), {"max_tokens": 20})
+                extract({"done": done, "done_reason": reason, "message": {}}, {"max_tokens": 20})
 
     def test_no_false_truncation(self):
         info = {"max_tokens": 20}
-        self.assertEqual(extract(dict(done=True, done_reason="stop", eval_count=20,
-                                     message={"content":"ok"}), info), "ok")
+        self.assertEqual(
+            extract(
+                {
+                    "done": True,
+                    "done_reason": "stop",
+                    "eval_count": 20,
+                    "message": {"content": "ok"},
+                },
+                info,
+            ),
+            "ok",
+        )
         self.assertIsNone(info["thinking_tokens"])
 
     def test_single_attempt_default(self):
@@ -206,13 +264,16 @@ class Tests(unittest.TestCase):
     def test_lock(self):
         with exclusive():
             for backend in (None, "coder"):
-                with self.subTest(backend=backend), self.assertRaisesRegex(RuntimeError, "Agent Lab ocupado"):
+                with (
+                    self.subTest(backend=backend),
+                    self.assertRaisesRegex(RuntimeError, "Agent Lab ocupado"),
+                ):
                     self.lab.run("debugger", "teste", 16384, backend)
         self.assertEqual(self.calls, [])
 
     def test_limits(self):
         with self.assertRaises(ValueError):
-            self.lab.run("debugger", "x"*13000, 16384)
+            self.lab.run("debugger", "x" * 13000, 16384)
         self.assertFalse(self.calls)
 
     def test_retry_limited_by_context_in_utf8_bytes(self):
@@ -234,18 +295,24 @@ class Tests(unittest.TestCase):
                 self.assertEqual(result["context"], ctx)
                 self.assertEqual(self.chats[-1]["model"], "qwen3-coder:30b")
                 self.assertNotIn("think", self.chats[-1])
-                self.assertEqual(self.chats[-1]["options"],
-                                 dict(num_ctx=ctx, num_predict=4096, temperature=0, seed=42))
+                self.assertEqual(
+                    self.chats[-1]["options"],
+                    {"num_ctx": ctx, "num_predict": 4096, "temperature": 0, "seed": 42},
+                )
                 self.assertFalse(self.rows)
 
     def test_coder_rejects_invalid_options_before_http(self):
         for ctx, kwargs, error in (
             (12288, {}, "contexto"),
             (8192, {"max_tokens": 8192}, "Entrada extensa"),
-            *((32768, {"reasoning": level}, "Nível inválido")
-              for level in ("off", "on", "low", "medium", "high", "", "unknown")),
-            *((32768, {"max_tokens": limit}, "entre 1 e 8192")
-              for limit in (0, -1, True, 2.5, 8193)),
+            *(
+                (32768, {"reasoning": level}, "Nível inválido")
+                for level in ("off", "on", "low", "medium", "high", "", "unknown")
+            ),
+            *(
+                (32768, {"max_tokens": limit}, "entre 1 e 8192")
+                for limit in (0, -1, True, 2.5, 8193)
+            ),
         ):
             with self.subTest(ctx=ctx, kwargs=kwargs), self.assertRaisesRegex(ValueError, error):
                 self.lab.run("python_engineer", "synthetic", ctx, "coder", **kwargs)
@@ -255,8 +322,14 @@ class Tests(unittest.TestCase):
     def test_coder_accepts_budget_override_at_ceiling(self):
         self.reason = "length"
         with self.assertRaises(GenerationTruncated) as error:
-            self.lab.run("python_engineer", "synthetic", 16384, "coder",
-                         max_tokens=8192, retry_on_length=True)
+            self.lab.run(
+                "python_engineer",
+                "synthetic",
+                16384,
+                "coder",
+                max_tokens=8192,
+                retry_on_length=True,
+            )
         self.assertEqual(self.limits, [8192])
         self.assertFalse(error.exception.metrics["retryable"])
 
@@ -308,9 +381,19 @@ class Tests(unittest.TestCase):
         self.vram = 14619 * 2**20
         result = self.lab.run("python_engineer", "synthetic", 16384, "coder")
         self.assertEqual(result["vram_mib"], 14619)
-        self.assertEqual(self.calls, ["/api/tags", "/api/ps", "/api/generate",
-                                     "/api/ps", "/api/chat", "/api/ps",
-                                     "/api/generate", "/api/ps"])
+        self.assertEqual(
+            self.calls,
+            [
+                "/api/tags",
+                "/api/ps",
+                "/api/generate",
+                "/api/ps",
+                "/api/chat",
+                "/api/ps",
+                "/api/generate",
+                "/api/ps",
+            ],
+        )
         self.assertFalse(self.rows)
 
     def test_coder_rejects_invalid_gpu_residency(self):
@@ -343,11 +426,26 @@ class RegistryTransport(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         patches = (
-            patch.dict("os.environ", HOME=temp.name, XDG_STATE_HOME=temp.name, AGENT_LAB_GPU_MONITOR="0"),
-            patch.object(routing, "REGISTRY", ModelRegistry((*routing.REGISTRY.specs, ModelSpec(
-                alias="synthetic", tag="synthetic:plain", max_output=5000,
-                contexts=(12288, 24576), default_context=12288, base_budget=3000,
-            )))),
+            patch.dict(
+                "os.environ", HOME=temp.name, XDG_STATE_HOME=temp.name, AGENT_LAB_GPU_MONITOR="0"
+            ),
+            patch.object(
+                routing,
+                "REGISTRY",
+                ModelRegistry(
+                    (
+                        *routing.REGISTRY.specs,
+                        ModelSpec(
+                            alias="synthetic",
+                            tag="synthetic:plain",
+                            max_output=5000,
+                            contexts=(12288, 24576),
+                            default_context=12288,
+                            base_budget=3000,
+                        ),
+                    )
+                ),
+            ),
         )
         for scoped in patches:
             scoped.start()
@@ -355,8 +453,9 @@ class RegistryTransport(unittest.TestCase):
         self.requests = []
         self.running = []
         self.reasons = iter(("stop",))
-        conn = httpx.Client(base_url="http://127.0.0.1:11434/api/",
-                            transport=httpx.MockTransport(self.reply))
+        conn = httpx.Client(
+            base_url="http://127.0.0.1:11434/api/", transport=httpx.MockTransport(self.reply)
+        )
         self.addCleanup(conn.close)
         self.lab = Lab(conn)
 
@@ -369,14 +468,28 @@ class RegistryTransport(unittest.TestCase):
         elif route == "/api/ps":
             data = {"models": self.running}
         elif route == "/api/generate":
-            self.running = [] if body["keep_alive"] == 0 else [
-                dict(name=body["model"], size=1, size_vram=1, context_length=body["options"]["num_ctx"])]
+            self.running = (
+                []
+                if body["keep_alive"] == 0
+                else [
+                    {
+                        "name": body["model"],
+                        "size": 1,
+                        "size_vram": 1,
+                        "context_length": body["options"]["num_ctx"],
+                    }
+                ]
+            )
             data = {}
         elif route == "/api/chat":
             self.assertNotIn("think", body)
             self.assertEqual(body["model"], "synthetic:plain")
-            data = dict(model=body["model"], done=True, done_reason=next(self.reasons),
-                        message={"content": "synthetic proposal"})
+            data = {
+                "model": body["model"],
+                "done": True,
+                "done_reason": next(self.reasons),
+                "message": {"content": "synthetic proposal"},
+            }
         else:
             raise AssertionError(route)
         return httpx.Response(200, json=data)
@@ -387,16 +500,26 @@ class RegistryTransport(unittest.TestCase):
         self.assertEqual(result["model"], "synthetic:plain")
         self.assertEqual(result["max_tokens"], 3000)
         [chat] = [body for route, body in self.requests if route == "/api/chat"]
-        self.assertEqual(chat["options"], dict(num_ctx=24576, num_predict=3000, temperature=0, seed=42))
+        self.assertEqual(
+            chat["options"], {"num_ctx": 24576, "num_predict": 3000, "temperature": 0, "seed": 42}
+        )
         self.assertIsNone(json.loads(logfile().read_text())["think"])
         self.assertFalse(self.running)
 
     def test_retry_uses_synthetic_ceiling(self):
         self.reasons = iter(("length", "stop"))
-        result = self.lab.run("python_engineer", "synthetic input", 12288, "synthetic", retry_on_length=True)
+        result = self.lab.run(
+            "python_engineer", "synthetic input", 12288, "synthetic", retry_on_length=True
+        )
         first, second = map(json.loads, logfile().read_text().splitlines())
-        self.assertEqual([body["options"]["num_predict"] for route, body in self.requests
-                          if route == "/api/chat"], [3000, 5000])
+        self.assertEqual(
+            [
+                body["options"]["num_predict"]
+                for route, body in self.requests
+                if route == "/api/chat"
+            ],
+            [3000, 5000],
+        )
         self.assertEqual(result["attempt"], 2)
         self.assertEqual(result["retry_of"], first["id"])
         self.assertNotEqual(first["id"], second["id"])
@@ -417,7 +540,11 @@ class RegistryTransport(unittest.TestCase):
 class Cli(unittest.TestCase):
     def test_help_preserves_public_order(self):
         out = StringIO()
-        with patch.object(sys, "argv", ["lab.py", "--help"]), redirect_stdout(out), self.assertRaises(SystemExit) as exc:
+        with (
+            patch.object(sys, "argv", ["lab.py", "--help"]),
+            redirect_stdout(out),
+            self.assertRaises(SystemExit) as exc,
+        ):
             lab.main()
         self.assertEqual(exc.exception.code, 0)
         self.assertIn("--model {qwen,oss,coder}", out.getvalue())
@@ -425,29 +552,44 @@ class Cli(unittest.TestCase):
         self.assertIn("--ctx {8192,16384,32768,65536}", out.getvalue())
 
     def test_bench_order_and_defaults(self):
-        with patch.object(sys, "argv", ["lab.py", "bench"]), patch.object(lab, "client", return_value=nullcontext()), \
-                patch.object(Lab, "run", return_value={}) as run, redirect_stdout(StringIO()):
+        with (
+            patch.object(sys, "argv", ["lab.py", "bench"]),
+            patch.object(lab, "client", return_value=nullcontext()),
+            patch.object(Lab, "run", return_value={}) as run,
+            redirect_stdout(StringIO()),
+        ):
             lab.main()
-        self.assertEqual([call.args[2:] for call in run.call_args_list],
-                         [(32768, "qwen", None, None, False), (32768, "oss", None, None, False),
-                          (32768, "coder", None, None, False)])
+        self.assertEqual(
+            [call.args[2:] for call in run.call_args_list],
+            [
+                (32768, "qwen", None, None, False),
+                (32768, "oss", None, None, False),
+                (32768, "coder", None, None, False),
+            ],
+        )
         self.assertEqual([call.args[0] for call in run.call_args_list], ["test_engineer"] * 3)
 
     def test_explicit_coder_for_ask_and_bench(self):
         for action in ("ask", "bench"):
-            with self.subTest(action=action), \
-                    patch.object(sys, "argv", ["lab.py", action, "--model", "coder"]), \
-                    patch.object(sys, "stdin", StringIO("synthetic")), \
-                    patch.object(lab, "client", return_value=nullcontext()), \
-                    patch.object(Lab, "run", return_value={}) as run, redirect_stdout(StringIO()):
+            with (
+                self.subTest(action=action),
+                patch.object(sys, "argv", ["lab.py", action, "--model", "coder"]),
+                patch.object(sys, "stdin", StringIO("synthetic")),
+                patch.object(lab, "client", return_value=nullcontext()),
+                patch.object(Lab, "run", return_value={}) as run,
+                redirect_stdout(StringIO()),
+            ):
                 lab.main()
                 run.assert_called_once()
                 self.assertEqual(run.call_args.args[2:], (32768, "coder", None, None, False))
 
     def test_bench_reasoning_requires_model(self):
         out = StringIO()
-        with patch.object(sys, "argv", ["lab.py", "bench", "--reasoning", "low"]), redirect_stderr(out), \
-                self.assertRaises(SystemExit) as exc:
+        with (
+            patch.object(sys, "argv", ["lab.py", "bench", "--reasoning", "low"]),
+            redirect_stderr(out),
+            self.assertRaises(SystemExit) as exc,
+        ):
             lab.main()
         self.assertEqual(exc.exception.code, 2)
         self.assertIn("--reasoning no bench requer --model", out.getvalue())
@@ -455,12 +597,12 @@ class Cli(unittest.TestCase):
 
 class Protocol(unittest.IsolatedAsyncioTestCase):
     async def test_stdio(self):
-        params = StdioServerParameters(command=sys.executable,
-                                       args=[str(Path("lab.py").resolve()), "serve"])
-        async with stdio_client(params) as streams:
-            async with ClientSession(*streams) as session:
-                await session.initialize()
-                listed = await session.list_tools()
-                self.assertEqual({t.name for t in listed.tools}, {"lab_status", "delegate"})
-                bad = await session.call_tool("delegate", {"role": "invalid", "task": "test"})
-                self.assertTrue(bad.isError)
+        params = StdioServerParameters(
+            command=sys.executable, args=[str(Path("lab.py").resolve()), "serve"]
+        )
+        async with stdio_client(params) as streams, ClientSession(*streams) as session:
+            await session.initialize()
+            listed = await session.list_tools()
+            self.assertEqual({t.name for t in listed.tools}, {"lab_status", "delegate"})
+            bad = await session.call_tool("delegate", {"role": "invalid", "task": "test"})
+            self.assertTrue(bad.isError)

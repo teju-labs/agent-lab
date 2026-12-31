@@ -2,7 +2,8 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
-from team import command, configure, files, SOL
+
+from team import SOL, command, configure, files
 
 
 class Team(unittest.TestCase):

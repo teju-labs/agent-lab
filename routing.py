@@ -2,8 +2,10 @@
 import tomllib
 from pathlib import Path
 
-from models import DEFAULT_CONTEXT, REGISTRY, Think
+from models import DEFAULT_CONTEXT as _DEFAULT_CONTEXT
+from models import REGISTRY, Think
 
+DEFAULT_CONTEXT = _DEFAULT_CONTEXT
 MODELS = REGISTRY.models
 LEVELS = REGISTRY.levels
 CONTEXTS = REGISTRY.contexts

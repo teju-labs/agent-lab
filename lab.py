@@ -12,8 +12,9 @@ from mcp.server.fastmcp import FastMCP
 
 import routing
 from metrics import VERSION, logfile, measure
-from routing import DEFAULT_CONTEXT, MODELS, ROLES, budget, resolve
+from routing import DEFAULT_CONTEXT, ROLES, budget, resolve
 
+MODELS = routing.MODELS
 mcp = FastMCP("agent-lab", log_level="WARNING")
 
 
@@ -141,9 +142,11 @@ class Lab:
             raise ValueError("Revise tarefa e contexto.")
         limit = budget(model, think, ctx, task, max_tokens)
         opts = {"num_ctx": ctx, "num_predict": limit, "temperature": 0, "seed": 42}
-        result = dict(max_tokens=limit, attempt=2 if previous else 1, retry_of=previous,
-                      retryable=False, model=model, role=role, context=ctx, think=think,
-                      temperature=opts["temperature"], seed=opts["seed"])
+        result = {
+            "max_tokens": limit, "attempt": 2 if previous else 1, "retry_of": previous,
+            "retryable": False, "model": model, "role": role, "context": ctx, "think": think,
+            "temperature": opts["temperature"], "seed": opts["seed"],
+        }
         with measure(result), exclusive():
             status = self.status()
             if not status["installed"][model]:

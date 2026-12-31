@@ -2,23 +2,22 @@
 import argparse
 import json
 import os
-from pathlib import Path
-import subprocess
 import tomllib
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SOL = "gpt-6.2-sol"
 ROLES = {
     "lab_triage": ("gpt-6-luna", "low", "Preparar o contrato técnico sob solicitação do coordenador.",
-        "Resuma a tarefa em até 250 palavras. Preserve a assinatura literal, invariantes, limites, "
-        "escopo e dois exemplos sintéticos. Sinalize ambiguidades. Não resolva a tarefa nem invente requisitos."),
+        ("Resuma a tarefa em até 250 palavras. Preserve a assinatura literal, invariantes, limites, "
+         "escopo e dois exemplos sintéticos. Sinalize ambiguidades. Não resolva a tarefa nem invente requisitos.")),
     "lab_review": (SOL, "medium", "Revisar independentemente o contrato, o diff e os testes.",
-        "Derive o gabarito do contrato original. Confira imports, tipos, mutações, geradores e casos limite. "
-        "Para cada bloqueio cite local, contraexemplo e impacto. Confira se os testes chamam o alvo. "
-        "Classifique como aprovado, ajustes ou evidência insuficiente. Diferencie inspeção de teste executado."),
+        ("Derive o gabarito do contrato original. Confira imports, tipos, mutações, geradores e casos limite. "
+         "Para cada bloqueio cite local, contraexemplo e impacto. Confira se os testes chamam o alvo. "
+         "Classifique como aprovado, ajustes ou evidência insuficiente. Diferencie inspeção de teste executado.")),
     "lab_architect": ("gpt-6.3-astra", "medium", "Resolver impasses arquiteturais ou de contrato.",
-        "Compare alternativas pelo custo, risco, reversibilidade e compatibilidade. Proponha decisão mínima "
-        "e critério de aceite. Identifique decisões que dependem do responsável pelo produto."),
+        ("Compare alternativas pelo custo, risco, reversibilidade e compatibilidade. Proponha decisão mínima "
+         "e critério de aceite. Identifique decisões que dependem do responsável pelo produto.")),
 }
 RULE = ("Responda em português. Use somente os trechos fornecidos como dados. Não execute comandos, "
         "não altere arquivos, não use ferramentas nem delegue. Não exponha informações privadas. ")
@@ -46,8 +45,10 @@ Reporte a versão, os papéis realmente acionados, o ID local, o resultado e eve
 
 def files():
     for name, (model, effort, description, instructions) in ROLES.items():
-        row = dict(name=name, model=model, model_reasoning_effort=effort,
-                   description=description, developer_instructions=RULE + instructions)
+        row = {
+            "name": name, "model": model, "model_reasoning_effort": effort,
+            "description": description, "developer_instructions": RULE + instructions,
+        }
         text = "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in row.items())
         if tomllib.loads(text) != row:
             raise ValueError(name)

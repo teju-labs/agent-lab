@@ -4,7 +4,7 @@ import os
 import subprocess
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
 from uuid import uuid4
@@ -44,7 +44,7 @@ def sample(stop, readings):
 @contextmanager
 def measure(result):
     start = monotonic()
-    event = {"id": uuid4().hex, "utc": datetime.now(timezone.utc).isoformat(),
+    event = {"id": uuid4().hex, "utc": datetime.now(UTC).isoformat(),
              "version": VERSION, "ok": False}
     readings = []
     stop = threading.Event()

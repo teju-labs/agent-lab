@@ -53,14 +53,17 @@ async def experiment(session):
     info = json.loads(status.content[0].text)
     if info["version"] != "0.3.1" or not info["installed"].get(MODEL) or info["running"]:
         raise RuntimeError("Confira versão 0.3.1, ollama list e ollama ps. Nenhuma geração solicitada.")
-    result = await session.call_tool("delegate", dict(
-        role="python_engineer", task=TASK, context=32768, model="oss", reasoning="medium",
-        max_tokens=6144, retry_on_length=False))
+    result = await session.call_tool("delegate", {
+        "role": "python_engineer", "task": TASK, "context": 32768, "model": "oss",
+        "reasoning": "medium", "max_tokens": 6144, "retry_on_length": False,
+    })
     if result.isError:
         raise RuntimeError(result.content[0].text)
     data = json.loads(result.content[0].text)
-    expected = dict(ok=True, version="0.3.1", model=MODEL, role="python_engineer", think="medium",
-                    context=32768, max_tokens=6144, temperature=0, seed=42, attempt=1)
+    expected = {
+        "ok": True, "version": "0.3.1", "model": MODEL, "role": "python_engineer", "think": "medium",
+        "context": 32768, "max_tokens": 6144, "temperature": 0, "seed": 42, "attempt": 1,
+    }
     if any(data.get(k) != v for k, v in expected.items()) or not data.get("proposal"):
         raise RuntimeError("Resposta sem proposta ou configuração divergente. Verifique lab.py stats.")
     if data.get("prompt_tokens") != 401:
@@ -71,14 +74,13 @@ async def experiment(session):
 async def main():
     params = StdioServerParameters(command=sys.executable,
                                    args=[str(Path(__file__).with_name("lab.py")), "serve"])
-    async with stdio_client(params) as streams:
-        async with ClientSession(*streams) as session:
-            await session.initialize()
-            try:
-                data = await experiment(session)
-            except RuntimeError as exc:
-                print(exc, file=sys.stderr)
-                return 1
+    async with stdio_client(params) as streams, ClientSession(*streams) as session:
+        await session.initialize()
+        try:
+            data = await experiment(session)
+        except RuntimeError as exc:
+            print(exc, file=sys.stderr)
+            return 1
     print(json.dumps(data, ensure_ascii=False, indent=2))
     return 0
 
