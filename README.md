@@ -83,6 +83,8 @@ Use the `python_engineer` default for supervised, low-complexity Python tasks wi
 
 The new default applies to CLI `ask` and MCP `delegate` calls that select `python_engineer` without a model override. The hybrid launcher still explicitly requests Qwen off for bounded Python work. The historical E03c script explicitly selects GPT-OSS medium with a 6,144-token cap and retries disabled.
 
+To replay E03c or E03d, use a separate worktree at `v0.3.1` with that tag's lockfile. The setup and commands are in the [replay procedure](docs/experiments.md#replay).
+
 Qwen3-Coder 30B is optional for `ask` and `delegate`. Install it with `ollama pull qwen3-coder:30b` to select it explicitly with `--model coder` or MCP `model="coder"` in any profile. A missing selected model produces an error without fallback. Coder has no configurable reasoning. Omit `--reasoning` or the MCP `reasoning` argument. It supports contexts of 8,192, 16,384, 32,768 and 65,536 tokens, with a default generation budget of 4,096 and a ceiling of 8,192. Agent Lab uses temperature 0 and seed 42.
 
 `lab.py bench` runs `qwen`, `oss` and `coder` in that order. Install all three tags for the full run (`qwen3.5:9b-q4_K_M`, `gpt-oss:20b`, `qwen3-coder:30b`). Use `lab.py bench --model coder` to run coder alone. Supplying `--reasoning` to `bench` requires `--model`.

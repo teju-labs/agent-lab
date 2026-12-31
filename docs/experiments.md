@@ -50,10 +50,31 @@ E03c confirmed truncation for that run. The backend supplied no separate reasoni
 
 ### Replay
 
-Install `gpt-oss:20b` and start with an empty `ollama ps`. From the repository root, run each trial separately. A truncation raises an error and should be recorded. These commands print proposals without running them.
+The recorded runs above used 0.2.1. The replay script expects a 0.3.1 server. In a separate shell, start from the current repository root, create a worktree at `v0.3.1`, and use the lockfile from that tag. The replay keeps its own environment and metrics.
 
 ```bash
-uv run --locked python e03c.py
+git worktree add --detach ../agent-lab-replay v0.3.1
+cd ../agent-lab-replay
+export UV_PROJECT_ENVIRONMENT=.venv
+export XDG_STATE_HOME="$(mktemp -d)"
+uv sync --locked
+```
+
+Install `gpt-oss:20b` and start with an empty `ollama ps`. Run each trial separately from the replay worktree. Record any truncation reported as an error. These commands print proposals without running them.
+
+The historical MCP subprocess needs the replay metrics directory passed explicitly. This wrapper changes only the process environment for this invocation. Compare the event ID printed by E03c with the ID from `stats` before attributing a result.
+
+```bash
+uv run --locked python - <<'PYTHON'
+import asyncio, os
+from functools import partial
+import e03c
+
+e03c.StdioServerParameters = partial(
+    e03c.StdioServerParameters, env={"XDG_STATE_HOME": os.environ["XDG_STATE_HOME"]}
+)
+raise SystemExit(asyncio.run(e03c.main()))
+PYTHON
 uv run --locked python lab.py stats | tail -n 1
 ```
 
