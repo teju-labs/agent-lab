@@ -389,7 +389,7 @@ with patch.object(lab,"client",mock_client):
                             role: {"model": alias, "oss": level, "qwen": False, "prompt": prompt}
                             for role, (alias, level, prompt) in EXPECTED_PROFILES.items()
                         },
-                        "version": "0.3.1",
+                        "version": "0.3.2",
                         "budgets": {**LEGACY_BUDGETS, "coder": {"default": 4096}},
                         "retry_on_length": False,
                         "max_output": 8192,
@@ -518,6 +518,7 @@ class Experiment(unittest.IsolatedAsyncioTestCase):
                 isError=False, content=[SimpleNamespace(text=json.dumps(kwargs))]
             )
 
+        # E03c replays the v0.3.1 harness and keeps its version checks.
         session = AsyncMock()
         session.call_tool.side_effect = [
             response(version="0.3.1", installed={e03c.MODEL: True}, running=[]),

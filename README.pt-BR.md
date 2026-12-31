@@ -1,4 +1,4 @@
-# Agent Lab 0.3.1
+# Agent Lab 0.3.2
 
 [English](README.md) · [Arquitetura](README.md#architecture) · [Experimentos](docs/experiments.md) · [Apache 2.0](LICENSE)
 
@@ -13,7 +13,7 @@ bash iniciar.sh
 bash codex-lab
 ```
 
-O primeiro comando sincroniza dependências, roda a suíte offline, consulta o servidor e chama o bench com os três modelos em sequência. Para essa execução, instale as tags `qwen3.5:9b-q4_K_M`, `gpt-oss:20b` e `qwen3-coder:30b` com `ollama pull`. O segundo comando registra o MCP somente nessa sessão. Confirme a versão 0.3.1 por lab_status. Selecione o coordenador em /model. Para abrir a partir de outro repositório use bash ~/Coding/agent-lab/codex-lab na pasta dele. O AGENTS.md do laboratório se aplica ao seu próprio diretório. Em outro repositório passe explicitamente o protocolo desejado.
+O primeiro comando sincroniza dependências, roda a suíte offline, consulta o servidor e chama o bench com os três modelos em sequência. Para essa execução, instale as tags `qwen3.5:9b-q4_K_M`, `gpt-oss:20b` e `qwen3-coder:30b` com `ollama pull`. O segundo comando registra o MCP somente nessa sessão. Confirme a versão 0.3.2 por lab_status. Selecione o coordenador em /model. Para abrir a partir de outro repositório use bash ~/Coding/agent-lab/codex-lab na pasta dele. O AGENTS.md do laboratório se aplica ao seu próprio diretório. Em outro repositório passe explicitamente o protocolo desejado.
 
 ## Verificações de qualidade estática
 
@@ -23,16 +23,9 @@ uv run --locked ruff check .
 uv run --locked ruff format --check .
 ```
 
-## Validação E03c
+## Reprodução do E03c e do E03d
 
-Na raiz do projeto, com o serviço Ollama iniciado e ollama ps vazio, rode os comandos abaixo. Não é preciso iniciar o Codex. O script abre um cliente MCP local, verifica o servidor, solicita uma única proposta e imprime o resultado sem executar o Python gerado. O contrato foi reconstruído a partir do texto enviado no E03b. Compare os 401 tokens de entrada registrados na época. Igualdade de contagens não prova igualdade textual.
-
-```bash
-uv sync
-uv run python -m unittest discover -s tests -v
-uv run python e03c.py
-uv run python lab.py stats | tail -n 1
-```
+Use o [procedimento de replay](docs/experiments.md#replay) em um worktree separado da tag histórica `v0.3.1`, com o lock dessa tag e o Ollama sem modelos residentes. E03c usa MCP e E03d usa a CLI. Os comandos exibem as propostas sem executá-las.
 
 O E03c usa python_engineer, OSS medium, janela 32768, temperatura 0 e seed 42. O teto passa de 3072 para 6144. Nenhuma segunda tentativa é permitida nesse experimento. Uma resposta completa ainda requer revisão do tipo de retorno, recorrência, entradas imutáveis e geradores. O bench executado por iniciar.sh é separado do E03c.
 
@@ -83,7 +76,7 @@ bench usa o perfil test_engineer e, sem seleção explícita, percorre qwen, oss
 
 E01 e E02 são dados observados no desktop na versão 0.1.0 com janela 32768. Ambos tiveram duas delegações bem-sucedidas. E01 teve Qwen implementando e OSS revisando (35,16 s acumulados no MCP). E02 inverteu as funções (43,26 s). Os perfis, instruções e entradas variaram. Esses tempos não constituem uma comparação controlada. A versão 0.2.0 permite repetir o perfil, mantendo a entrada fixa.
 
-## Equipe híbrida 0.3.1
+## Equipe híbrida 0.3.2
 
 O modo clássico codex-lab continua disponível. Para ativar a equipe em um projeto Git, rode na raiz do Agent Lab com o Codex CLI autenticado e Ollama disponível.
 

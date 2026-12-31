@@ -10,7 +10,7 @@ from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 FIELDS = (
     "max_tokens",
     "budget_utilization",
