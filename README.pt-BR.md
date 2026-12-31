@@ -34,13 +34,16 @@ Edite profiles.toml e reabra a sessão. Defaults propostos para esta fase:
 
 | Modelo | Perfil | think |
 |---|---|---|
+| oss | python_engineer | low |
 | oss | sql_engineer, test_engineer, debugger, research_assistant, data_scientist | medium |
 | oss | statistician | high |
-| qwen | python_engineer, automation_engineer, code_reviewer | off |
+| qwen | automation_engineer, code_reviewer | off |
+
+Use o padrão de `python_engineer`, GPT-OSS 20B com reasoning low e orçamento de 4096 tokens, em tarefas Python supervisionadas de baixa complexidade e com resultados verificáveis de forma independente. Nenhum modelo local foi aprovado para implementação autônoma de tarefas críticas de integridade de dados. Os perfis de estatística e ciência de dados ainda precisam de avaliações específicas. [Veja as evidências da A05 e seus limites](docs/experiments.md#a05).
 
 As chaves model e reasoning são opcionais em delegate. Use oss para gpt-oss:20b (low, medium, high) ou qwen para qwen3.5:9b-q4_K_M (on, off). A troca preserva o texto do perfil. Nenhum fallback automático. O laboratório envia seed 42 e temperatura zero, sem garantia de determinismo entre máquinas.
 
-Instale o Qwen3-Coder 30B com `ollama pull qwen3-coder:30b`. Selecione-o explicitamente em qualquer perfil com `--model coder` na CLI ou com `model` igual a `coder` no MCP `delegate`. Coder não tem reasoning configurável. Omita `--reasoning` na CLI e o argumento `reasoning` no MCP. O contexto padrão é 32768, o orçamento de geração padrão é 4096 e o teto é 8192 tokens.
+Qwen3-Coder 30B é opcional para `ask` e `delegate`. Para selecioná-lo explicitamente em qualquer perfil, instale-o com `ollama pull qwen3-coder:30b` e use `--model coder` na CLI ou `model="coder"` no MCP. Se o modelo selecionado estiver ausente, a chamada retorna um erro sem fallback. Coder não tem reasoning configurável. Omita `--reasoning` na CLI e o argumento `reasoning` no MCP. O contexto padrão é 32768, o orçamento de geração padrão é 4096 e o teto é 8192 tokens.
 
 ```bash
 uv run python lab.py doctor
@@ -98,4 +101,4 @@ Peça explicitamente a equipe híbrida para a tarefa desejada. Sol coordena. lab
 
 Exemplo de pedido inicial — “Use a equipe híbrida para revisar uma função que soma pares. Confira o contrato e proponha três exemplos sintéticos, sem editar arquivos nem executar propostas.”
 
-O padrão de python_engineer agora é Qwen off. Para OSS nesse perfil, o padrão é low. Os perfis estatísticos continuam experimentais. O script e03c.py mantém a configuração explícita original medium para comparação histórica. Não é necessário rodá-lo na instalação.
+O novo padrão vale para chamadas da CLI `ask` e do MCP `delegate` que selecionam `python_engineer` sem override de modelo. O lançador híbrido continua pedindo explicitamente Qwen off para tarefas Python delimitadas. O E03c histórico seleciona explicitamente GPT-OSS medium, com orçamento de 6144 tokens e retry desativado. Sua execução é opcional na instalação.

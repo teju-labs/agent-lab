@@ -55,7 +55,7 @@ uv run --locked python -m unittest discover -s tests -v
 Start [Ollama](https://ollama.com/) on `127.0.0.1:11434`. Pull the model you plan to use. Check `ollama ps` for other workloads before starting.
 
 ```bash
-ollama pull qwen3.5:9b-q4_K_M
+ollama pull gpt-oss:20b
 uv run --locked python lab.py doctor
 echo 'Write sum_even(xs: Iterable[int]) -> int in one pass. Include negative even numbers.' |
   uv run --locked python lab.py ask --role python_engineer
@@ -66,13 +66,16 @@ Read `proposal` in the command output. Match its `id` to the metrics record. An 
 
 | Defaults in [profiles.toml](profiles.toml) | Local model | Reasoning | Token cap |
 |---|---|---|---:|
-| Python, automation, code review | Qwen 3.5 9B | off | 3,072 |
+| Python | GPT-OSS 20B | low | 4,096 |
+| Automation, code review | Qwen 3.5 9B | off | 3,072 |
 | SQL, testing, debugging, research, data science | GPT-OSS 20B | medium | 6,144 |
 | Statistics | GPT-OSS 20B | high | 8,192 |
 
-These are starting configurations. The statistics and data science roles still need domain evaluations. Override a route with `--model oss --reasoning low`, for example. The default context is 32,768 tokens. Reasoning counts toward the generation cap. Retries are off by default. `--retry-on-length` permits one larger attempt when the budget allows it.
+Use the `python_engineer` default for supervised, low-complexity Python tasks with independently verifiable results. No local model was approved for autonomous implementation of data-integrity-critical tasks. The statistics and data science roles still need domain evaluations. [See the A05 evidence and its limits](docs/experiments.md#a05). To override the Python route, use `--model qwen`, for example. The default context is 32,768 tokens. Reasoning counts toward the generation cap. Retries are off by default. `--retry-on-length` permits one larger attempt when the budget allows it.
 
-Qwen3-Coder 30B is available through explicit selection in any profile. Install it with `ollama pull qwen3-coder:30b`, then use `--model coder` with `lab.py ask` or set `model` to `coder` in the MCP `delegate` call. Coder has no configurable reasoning. Omit `--reasoning` or the MCP `reasoning` argument. It supports contexts of 8,192, 16,384, 32,768 and 65,536 tokens, with a default generation budget of 4,096 and a ceiling of 8,192. Agent Lab uses temperature 0 and seed 42.
+The new default applies to CLI `ask` and MCP `delegate` calls that select `python_engineer` without a model override. The hybrid launcher still explicitly requests Qwen off for bounded Python work. The historical E03c script explicitly selects GPT-OSS medium with a 6,144-token cap and retries disabled.
+
+Qwen3-Coder 30B is optional for `ask` and `delegate`. Install it with `ollama pull qwen3-coder:30b` to select it explicitly with `--model coder` or MCP `model="coder"` in any profile. A missing selected model produces an error without fallback. Coder has no configurable reasoning. Omit `--reasoning` or the MCP `reasoning` argument. It supports contexts of 8,192, 16,384, 32,768 and 65,536 tokens, with a default generation budget of 4,096 and a ceiling of 8,192. Agent Lab uses temperature 0 and seed 42.
 
 `lab.py bench` runs `qwen`, `oss` and `coder` in that order. Install all three tags for the full run (`qwen3.5:9b-q4_K_M`, `gpt-oss:20b`, `qwen3-coder:30b`). Use `lab.py bench --model coder` to run coder alone. Supplying `--reasoning` to `bench` requires `--model`.
 
