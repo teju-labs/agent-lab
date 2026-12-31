@@ -1,4 +1,5 @@
 """Agent Lab — Linux, Ollama local, MCP stdio."""
+
 import argparse
 import fcntl
 import json
@@ -12,8 +13,9 @@ from mcp.server.fastmcp import FastMCP
 
 import routing
 from metrics import VERSION, logfile, measure
-from routing import DEFAULT_CONTEXT, MODELS, ROLES, budget, resolve
+from routing import DEFAULT_CONTEXT, ROLES, budget, resolve
 
+MODELS = routing.MODELS
 mcp = FastMCP("agent-lab", log_level="WARNING")
 
 
@@ -51,9 +53,11 @@ def extract(response, result):
     result.update(
         done=response.get("done") is True,
         done_reason=reason if reason in ("length", "stop", None) else "other",
-        answer_present=bool(answer), thinking_present=bool((msg.get("thinking") or "").strip()),
+        answer_present=bool(answer),
+        thinking_present=bool((msg.get("thinking") or "").strip()),
         thinking_tokens=thinking_tokens if type(thinking_tokens) is int else None,
-        tokens=tokens, prompt_tokens=response.get("prompt_eval_count"),
+        tokens=tokens,
+        prompt_tokens=response.get("prompt_eval_count"),
         tokens_s=round(tokens * 1e9 / duration, 2) if duration and tokens is not None else None,
         budget_utilization=round(tokens / result["max_tokens"], 6) if tokens is not None else None,
     )
@@ -67,8 +71,15 @@ def extract(response, result):
 
 
 def failure(exc):
-    return json.dumps({**getattr(exc, "metrics", {}), "ok": False,
-                       "error": type(exc).__name__, "detail": str(exc)}, ensure_ascii=False)
+    return json.dumps(
+        {
+            **getattr(exc, "metrics", {}),
+            "ok": False,
+            "error": type(exc).__name__,
+            "detail": str(exc),
+        },
+        ensure_ascii=False,
+    )
 
 
 def retry_ceiling(model: str, ctx: int, task: str) -> int:
@@ -86,19 +97,27 @@ class Lab:
             res.raise_for_status()
             return res.json()
         except httpx.HTTPStatusError as exc:
-            raise RuntimeError(f"Ollama {route} HTTP {exc.response.status_code}. "
-                               "Confira ollama list e journalctl -u ollama.") from None
+            raise RuntimeError(
+                f"Ollama {route} HTTP {exc.response.status_code}. "
+                "Confira ollama list e journalctl -u ollama."
+            ) from None
         except httpx.RequestError:
-            raise RuntimeError("Falha ou timeout no Ollama local. Confira systemctl status ollama.") from None
+            raise RuntimeError(
+                "Falha ou timeout no Ollama local. Confira systemctl status ollama."
+            ) from None
 
     def running(self):
         return self.api("ps")["models"]
 
     def status(self):
         tags = {r["name"].lower() for r in self.api("tags")["models"]}
-        return {"installed": {spec.tag: spec.tag.lower() in tags for spec in routing.REGISTRY.specs},
-                "running": [{k: item.get(k) for k in ("name", "size", "size_vram", "context_length")}
-                            for item in self.running()]}
+        return {
+            "installed": {spec.tag: spec.tag.lower() in tags for spec in routing.REGISTRY.specs},
+            "running": [
+                {k: item.get(k) for k in ("name", "size", "size_vram", "context_length")}
+                for item in self.running()
+            ],
+        }
 
     def check(self, model, ctx):
         rows = self.running()
@@ -119,11 +138,12 @@ class Lab:
         for _ in range(50):
             if not any(r["name"].lower() == model.lower() for r in self.running()):
                 return
-            time.sleep(.1)
+            time.sleep(0.1)
         raise RuntimeError("Modelo ainda residente. Verifique ollama ps.")
 
-    def run(self, role, task, ctx, backend=None, reasoning=None, max_tokens=None,
-            retry_on_length=False):
+    def run(
+        self, role, task, ctx, backend=None, reasoning=None, max_tokens=None, retry_on_length=False
+    ):
         previous = None
         for attempt in (1, 2):
             try:
@@ -132,8 +152,9 @@ class Lab:
                 if not retry_on_length or attempt == 2 or not exc.metrics["retryable"]:
                     raise
                 previous = exc.metrics["id"]
-                max_tokens = min(2 * exc.metrics["max_tokens"],
-                                 retry_ceiling(exc.metrics["model"], ctx, task))
+                max_tokens = min(
+                    2 * exc.metrics["max_tokens"], retry_ceiling(exc.metrics["model"], ctx, task)
+                )
 
     def _attempt(self, role, task, ctx, backend, reasoning, max_tokens, previous):
         model, think, system = resolve(role, backend, reasoning)
@@ -141,26 +162,46 @@ class Lab:
             raise ValueError("Revise tarefa e contexto.")
         limit = budget(model, think, ctx, task, max_tokens)
         opts = {"num_ctx": ctx, "num_predict": limit, "temperature": 0, "seed": 42}
-        result = dict(max_tokens=limit, attempt=2 if previous else 1, retry_of=previous,
-                      retryable=False, model=model, role=role, context=ctx, think=think,
-                      temperature=opts["temperature"], seed=opts["seed"])
+        result = {
+            "max_tokens": limit,
+            "attempt": 2 if previous else 1,
+            "retry_of": previous,
+            "retryable": False,
+            "model": model,
+            "role": role,
+            "context": ctx,
+            "think": think,
+            "temperature": opts["temperature"],
+            "seed": opts["seed"],
+        }
         with measure(result), exclusive():
             status = self.status()
             if not status["installed"][model]:
                 raise RuntimeError(f"Modelo ausente. Confira ollama list e a tag {model}.")
             if status["running"]:
-                raise RuntimeError("Ollama já ocupado. Aguarde ou libere o modelo com ollama stop NOME.")
+                raise RuntimeError(
+                    "Ollama já ocupado. Aguarde ou libere o modelo com ollama stop NOME."
+                )
             start = time.monotonic()
-            self.api("generate", model=model, prompt="", stream=False,
-                     keep_alive="5m", options=opts)
+            self.api(
+                "generate", model=model, prompt="", stream=False, keep_alive="5m", options=opts
+            )
             try:
                 result["preload_s"] = round(time.monotonic() - start, 3)
                 result["vram_mib"] = self.check(model, ctx)
                 reasoning_options = {} if think is None else {"think": think}
-                response = self.api("chat", model=model, stream=False, keep_alive="5m",
-                                    options=opts, **reasoning_options,
-                                    messages=[{"role": "system", "content": system},
-                                              {"role": "user", "content": task}])
+                response = self.api(
+                    "chat",
+                    model=model,
+                    stream=False,
+                    keep_alive="5m",
+                    options=opts,
+                    **reasoning_options,
+                    messages=[
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": task},
+                    ],
+                )
                 result["vram_mib"] = self.check(model, ctx)
                 if response.get("model", "").lower() != model.lower():
                     raise RuntimeError("Ollama retornou modelo inesperado.")
@@ -168,7 +209,9 @@ class Lab:
                 try:
                     result["proposal"] = extract(response, result)
                 except GenerationTruncated:
-                    result["retryable"] = previous is None and limit < retry_ceiling(model, ctx, task)
+                    result["retryable"] = previous is None and limit < retry_ceiling(
+                        model, ctx, task
+                    )
                     raise
             finally:
                 before = time.monotonic()
@@ -178,8 +221,12 @@ class Lab:
 
 
 def client():
-    return httpx.Client(base_url="http://127.0.0.1:11434/api/", trust_env=False,
-                        timeout=httpx.Timeout(180, connect=3), follow_redirects=False)
+    return httpx.Client(
+        base_url="http://127.0.0.1:11434/api/",
+        trust_env=False,
+        timeout=httpx.Timeout(180, connect=3),
+        follow_redirects=False,
+    )
 
 
 @mcp.tool()
@@ -187,17 +234,31 @@ def lab_status() -> str:
     """Confira modelos locais e perfis disponíveis sem iniciar inferência."""
     registry = routing.REGISTRY
     with client() as conn:
-        return json.dumps({**Lab(conn).status(), "roles": ROLES, "version": VERSION,
-                           "budgets": registry.budgets, "retry_on_length": False,
-                           "max_output": registry.max_output, "models": registry.models,
-                           "reasoning": registry.levels, "contexts": registry.contexts,
-                           "default_context": DEFAULT_CONTEXT}, ensure_ascii=False)
+        return json.dumps(
+            {
+                **Lab(conn).status(),
+                "roles": ROLES,
+                "version": VERSION,
+                "budgets": registry.budgets,
+                "retry_on_length": False,
+                "max_output": registry.max_output,
+                "models": registry.models,
+                "reasoning": registry.levels,
+                "contexts": registry.contexts,
+                "default_context": DEFAULT_CONTEXT,
+            },
+            ensure_ascii=False,
+        )
 
 
 def delegate_description() -> str:
     registry = routing.REGISTRY
-    levels = ", ".join(f"{'/'.join(names)} ({alias})" for alias, names in registry.levels.items() if names)
-    unsupported = "".join(f"{alias} não aceita reasoning.\n" for alias, names in registry.levels.items() if not names)
+    levels = ", ".join(
+        f"{'/'.join(names)} ({alias})" for alias, names in registry.levels.items() if names
+    )
+    unsupported = "".join(
+        f"{alias} não aceita reasoning.\n" for alias, names in registry.levels.items() if not names
+    )
     return (
         "Peça uma proposta local. Veja perfis em lab_status. Use uma chamada por vez.\n"
         f"model opcional: {routing.alias_options()}. reasoning opcional: {levels}.\n"
@@ -209,12 +270,20 @@ def delegate_description() -> str:
 
 
 @mcp.tool(description=delegate_description())
-def delegate(role: str, task: str, context: int = DEFAULT_CONTEXT,
-             model: str | None = None, reasoning: str | None = None, max_tokens: int | None = None,
-             retry_on_length: bool = False) -> str:
+def delegate(
+    role: str,
+    task: str,
+    context: int = DEFAULT_CONTEXT,
+    model: str | None = None,
+    reasoning: str | None = None,
+    max_tokens: int | None = None,
+    retry_on_length: bool = False,
+) -> str:
     with client() as conn:
         try:
-            result = Lab(conn).run(role, task, context, model, reasoning, max_tokens, retry_on_length)
+            result = Lab(conn).run(
+                role, task, context, model, reasoning, max_tokens, retry_on_length
+            )
         except (ValueError, RuntimeError) as exc:
             raise RuntimeError(failure(exc)) from None
         return json.dumps(result, ensure_ascii=False)
@@ -227,8 +296,12 @@ def main():
     parser.add_argument("--ctx", type=int, choices=registry.contexts, default=DEFAULT_CONTEXT)
     parser.add_argument("--role", choices=ROLES, default="test_engineer")
     parser.add_argument("--model", choices=registry.by_alias)
-    parser.add_argument("--reasoning",
-                        choices=tuple(dict.fromkeys(level for levels in registry.levels.values() for level in levels)))
+    parser.add_argument(
+        "--reasoning",
+        choices=tuple(
+            dict.fromkeys(level for levels in registry.levels.values() for level in levels)
+        ),
+    )
     parser.add_argument("--max-tokens", type=int)
     parser.add_argument("--retry-on-length", action="store_true")
     args = parser.parse_args()
@@ -238,6 +311,7 @@ def main():
             print("Sem medições locais.")
             return
         from collections import deque
+
         with path.open() as events:
             for line in deque(events, maxlen=20):
                 print(line.rstrip())
@@ -250,16 +324,26 @@ def main():
     if args.action == "doctor":
         print(json.dumps(json.loads(lab_status()), indent=2, ensure_ascii=False))
         return
-    task = ("Duas páginas têm IDs [1,2,3,4,5] e [5,6,7,8], count=9. "
-            "Quantos IDs únicos existem? Escreva um teste sintético curto que detecte a inconsistência."
-            if args.action == "bench" else sys.stdin.read())
+    task = (
+        "Duas páginas têm IDs [1,2,3,4,5] e [5,6,7,8], count=9. "
+        "Quantos IDs únicos existem? Escreva um teste sintético curto que detecte a inconsistência."
+        if args.action == "bench"
+        else sys.stdin.read()
+    )
     failed = False
     with client() as conn:
         keys = registry.by_alias if args.action == "bench" and not args.model else [args.model]
         for key in keys:
             try:
-                result = Lab(conn).run(args.role, task, args.ctx, key, args.reasoning,
-                                       args.max_tokens, args.retry_on_length)
+                result = Lab(conn).run(
+                    args.role,
+                    task,
+                    args.ctx,
+                    key,
+                    args.reasoning,
+                    args.max_tokens,
+                    args.retry_on_length,
+                )
                 print(json.dumps(result, indent=2, ensure_ascii=False), flush=True)
             except (RuntimeError, ValueError) as exc:
                 print(failure(exc), file=sys.stderr)
