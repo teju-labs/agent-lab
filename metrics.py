@@ -1,4 +1,5 @@
 """Métricas locais sem conteúdo da tarefa."""
+
 import json
 import os
 import subprocess
@@ -10,10 +11,31 @@ from time import monotonic
 from uuid import uuid4
 
 VERSION = "0.3.1"
-FIELDS = ("max_tokens", "budget_utilization", "done", "done_reason", "answer_present",
-          "thinking_present", "thinking_tokens", "retryable", "attempt", "retry_of",
-          "model", "role", "context", "think", "vram_mib", "seconds", "tokens",
-          "tokens_s", "prompt_tokens", "preload_s", "unload_s", "temperature", "seed")
+FIELDS = (
+    "max_tokens",
+    "budget_utilization",
+    "done",
+    "done_reason",
+    "answer_present",
+    "thinking_present",
+    "thinking_tokens",
+    "retryable",
+    "attempt",
+    "retry_of",
+    "model",
+    "role",
+    "context",
+    "think",
+    "vram_mib",
+    "seconds",
+    "tokens",
+    "tokens_s",
+    "prompt_tokens",
+    "preload_s",
+    "unload_s",
+    "temperature",
+    "seed",
+)
 
 
 def logfile():
@@ -33,19 +55,33 @@ def sample(stop, readings):
     while not stop.is_set():
         try:
             result = subprocess.run(
-                ["nvidia-smi", "-i", "0", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
-                timeout=2, capture_output=True, text=True, check=True)
+                [
+                    "nvidia-smi",
+                    "-i",
+                    "0",
+                    "--query-gpu=memory.used",
+                    "--format=csv,noheader,nounits",
+                ],
+                timeout=2,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
             readings.append(int(result.stdout.strip()))
         except (OSError, subprocess.SubprocessError, ValueError):
             return
-        stop.wait(.5)
+        stop.wait(0.5)
 
 
 @contextmanager
 def measure(result):
     start = monotonic()
-    event = {"id": uuid4().hex, "utc": datetime.now(UTC).isoformat(),
-             "version": VERSION, "ok": False}
+    event = {
+        "id": uuid4().hex,
+        "utc": datetime.now(UTC).isoformat(),
+        "version": VERSION,
+        "ok": False,
+    }
     readings = []
     stop = threading.Event()
     worker = threading.Thread(target=sample, args=(stop, readings), daemon=True)
@@ -63,8 +99,11 @@ def measure(result):
         if worker.is_alive():
             worker.join(timeout=2.2)
         event.update({key: result[key] for key in FIELDS if key in result})
-        event.update(wall_s=round(monotonic()-start, 3), gpu_samples=len(readings),
-                     gpu0_peak_mib=max(readings, default=None))
+        event.update(
+            wall_s=round(monotonic() - start, 3),
+            gpu_samples=len(readings),
+            gpu0_peak_mib=max(readings, default=None),
+        )
         result.update(event)
         try:
             write(event)

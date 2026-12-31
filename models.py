@@ -1,4 +1,5 @@
 """Capacidades dos modelos locais e suas projeções públicas."""
+
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -31,14 +32,21 @@ class ModelSpec:
     def __post_init__(self) -> None:
         object.__setattr__(self, "contexts", tuple(self.contexts))
         object.__setattr__(self, "levels", tuple(self.levels))
-        if (type(self.alias) is not str or not self.alias.strip()
-                or type(self.tag) is not str or not self.tag.strip()):
+        if (
+            type(self.alias) is not str
+            or not self.alias.strip()
+            or type(self.tag) is not str
+            or not self.tag.strip()
+        ):
             raise ValueError("Alias e tag devem ter valor.")
         if self.alias in ("model", "prompt"):
             raise ValueError(f"Alias reservado nos perfis: {self.alias}.")
-        if (any(type(ctx) is not int or ctx <= 0 for ctx in self.contexts)
-                or len(set(self.contexts)) != len(self.contexts)
-                or type(self.default_context) is not int or self.default_context not in self.contexts):
+        if (
+            any(type(ctx) is not int or ctx <= 0 for ctx in self.contexts)
+            or len(set(self.contexts)) != len(self.contexts)
+            or type(self.default_context) is not int
+            or self.default_context not in self.contexts
+        ):
             raise ValueError(f"Contextos inválidos para {self.alias}.")
         if type(self.max_output) is not int or self.max_output <= 0:
             raise ValueError(f"Teto de geração inválido para {self.alias}.")
@@ -52,11 +60,15 @@ class ModelSpec:
                 raise ValueError(f"Níveis de reasoning inválidos para {self.alias}.")
             names = self.level_names
             wire_values = [level.think for level in self.levels]
-            if (any(type(name) is not str or not name.strip() for name in names)
-                    or any(type(value) not in (str, bool) for value in wire_values)
-                    or len(set(names)) != len(names) or len(set(wire_values)) != len(wire_values)
-                    or type(self.default_level) is not str or self.default_level not in names
-                    or self.base_budget is not None):
+            if (
+                any(type(name) is not str or not name.strip() for name in names)
+                or any(type(value) not in (str, bool) for value in wire_values)
+                or len(set(names)) != len(names)
+                or len(set(wire_values)) != len(wire_values)
+                or type(self.default_level) is not str
+                or self.default_level not in names
+                or self.base_budget is not None
+            ):
                 raise ValueError(f"Configuração de reasoning inválida para {self.alias}.")
             budgets = [level.budget for level in self.levels]
         else:
@@ -81,7 +93,9 @@ class ModelSpec:
         raise ValueError(f"Nível inválido para {self.alias}. Opções: {self.level_names}")
 
     def accepts_profile_level(self, think: object) -> bool:
-        return any(type(think) is type(level.think) and think == level.think for level in self.levels)
+        return any(
+            type(think) is type(level.think) and think == level.think for level in self.levels
+        )
 
     def default_budget_for(self, think: Think) -> int:
         if self.base_budget is not None and think is None:
@@ -106,8 +120,12 @@ class ModelRegistry:
         tags = [spec.tag.lower() for spec in self.specs]
         if not aliases or len(set(aliases)) != len(aliases) or len(set(tags)) != len(tags):
             raise ValueError("Registro vazio, alias duplicado ou tag duplicada.")
-        object.__setattr__(self, "by_alias", MappingProxyType({spec.alias: spec for spec in self.specs}))
-        object.__setattr__(self, "by_tag", MappingProxyType({spec.tag: spec for spec in self.specs}))
+        object.__setattr__(
+            self, "by_alias", MappingProxyType({spec.alias: spec for spec in self.specs})
+        )
+        object.__setattr__(
+            self, "by_tag", MappingProxyType({spec.tag: spec for spec in self.specs})
+        )
 
     @property
     def models(self) -> dict[str, str]:
@@ -124,8 +142,15 @@ class ModelRegistry:
     @property
     def reasoning_order(self) -> tuple[ModelSpec, ...]:
         # Preserve a ordem pública: níveis de texto, booleanos e sem configuração.
-        return tuple(sorted(self.specs, key=lambda spec: (
-            not spec.levels, any(type(level.think) is bool for level in spec.levels))))
+        return tuple(
+            sorted(
+                self.specs,
+                key=lambda spec: (
+                    not spec.levels,
+                    any(type(level.think) is bool for level in spec.levels),
+                ),
+            )
+        )
 
     @property
     def levels(self) -> dict[str, tuple[str, ...]]:
@@ -134,26 +159,43 @@ class ModelRegistry:
     @property
     def budgets(self) -> dict[str, dict[str, int]]:
         return {
-            spec.alias: ({"default": spec.base_budget} if spec.base_budget is not None
-                         else {level.name: level.budget for level in spec.levels})
+            spec.alias: (
+                {"default": spec.base_budget}
+                if spec.base_budget is not None
+                else {level.name: level.budget for level in spec.levels}
+            )
             for spec in self.reasoning_order
         }
 
 
-REGISTRY = ModelRegistry((
-    ModelSpec(
-        alias="qwen", tag="qwen3.5:9b-q4_K_M", max_output=8192,
-        levels=(ReasoningLevel("off", False, 3072), ReasoningLevel("on", True, 6144)),
-        default_level="off", requires_profile_level=True,
-    ),
-    ModelSpec(
-        alias="oss", tag="gpt-oss:20b", max_output=8192,
-        levels=(ReasoningLevel("low", "low", 4096), ReasoningLevel("medium", "medium", 6144),
-                ReasoningLevel("high", "high", 8192)),
-        default_level="medium", requires_profile_level=True,
-    ),
-    ModelSpec(
-        alias="coder", tag="qwen3-coder:30b", max_output=8192,
-        base_budget=4096, allows_hybrid=True,
-    ),
-))
+REGISTRY = ModelRegistry(
+    (
+        ModelSpec(
+            alias="qwen",
+            tag="qwen3.5:9b-q4_K_M",
+            max_output=8192,
+            levels=(ReasoningLevel("off", False, 3072), ReasoningLevel("on", True, 6144)),
+            default_level="off",
+            requires_profile_level=True,
+        ),
+        ModelSpec(
+            alias="oss",
+            tag="gpt-oss:20b",
+            max_output=8192,
+            levels=(
+                ReasoningLevel("low", "low", 4096),
+                ReasoningLevel("medium", "medium", 6144),
+                ReasoningLevel("high", "high", 8192),
+            ),
+            default_level="medium",
+            requires_profile_level=True,
+        ),
+        ModelSpec(
+            alias="coder",
+            tag="qwen3-coder:30b",
+            max_output=8192,
+            base_budget=4096,
+            allows_hybrid=True,
+        ),
+    )
+)

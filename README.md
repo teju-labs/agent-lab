@@ -50,6 +50,14 @@ uv sync --locked
 uv run --locked python -m unittest discover -s tests -v
 ```
 
+## Static quality checks
+
+```bash
+uv sync --locked
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+```
+
 ## Run a local task
 
 Start [Ollama](https://ollama.com/) on `127.0.0.1:11434`. Pull the model you plan to use. Check `ollama ps` for other workloads before starting.

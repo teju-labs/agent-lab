@@ -1,4 +1,5 @@
 """Offline contract check for a manually reviewed E03 candidate."""
+
 from itertools import product
 from types import MappingProxyType
 

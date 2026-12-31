@@ -1,4 +1,5 @@
 """Reproduz o contrato do E03b em uma única chamada local via MCP."""
+
 import asyncio
 import json
 import sys
@@ -52,28 +53,52 @@ async def experiment(session):
         raise RuntimeError(status.content[0].text)
     info = json.loads(status.content[0].text)
     if info["version"] != "0.3.1" or not info["installed"].get(MODEL) or info["running"]:
-        raise RuntimeError("Confira versão 0.3.1, ollama list e ollama ps. Nenhuma geração solicitada.")
-    result = await session.call_tool("delegate", {
-        "role": "python_engineer", "task": TASK, "context": 32768, "model": "oss",
-        "reasoning": "medium", "max_tokens": 6144, "retry_on_length": False,
-    })
+        raise RuntimeError(
+            "Confira versão 0.3.1, ollama list e ollama ps. Nenhuma geração solicitada."
+        )
+    result = await session.call_tool(
+        "delegate",
+        {
+            "role": "python_engineer",
+            "task": TASK,
+            "context": 32768,
+            "model": "oss",
+            "reasoning": "medium",
+            "max_tokens": 6144,
+            "retry_on_length": False,
+        },
+    )
     if result.isError:
         raise RuntimeError(result.content[0].text)
     data = json.loads(result.content[0].text)
     expected = {
-        "ok": True, "version": "0.3.1", "model": MODEL, "role": "python_engineer", "think": "medium",
-        "context": 32768, "max_tokens": 6144, "temperature": 0, "seed": 42, "attempt": 1,
+        "ok": True,
+        "version": "0.3.1",
+        "model": MODEL,
+        "role": "python_engineer",
+        "think": "medium",
+        "context": 32768,
+        "max_tokens": 6144,
+        "temperature": 0,
+        "seed": 42,
+        "attempt": 1,
     }
     if any(data.get(k) != v for k, v in expected.items()) or not data.get("proposal"):
-        raise RuntimeError("Resposta sem proposta ou configuração divergente. Verifique lab.py stats.")
+        raise RuntimeError(
+            "Resposta sem proposta ou configuração divergente. Verifique lab.py stats."
+        )
     if data.get("prompt_tokens") != 401:
-        print("Atenção, o E03b registrou 401 tokens de entrada. Confira a comparabilidade.", file=sys.stderr)
+        print(
+            "Atenção, o E03b registrou 401 tokens de entrada. Confira a comparabilidade.",
+            file=sys.stderr,
+        )
     return data
 
 
 async def main():
-    params = StdioServerParameters(command=sys.executable,
-                                   args=[str(Path(__file__).with_name("lab.py")), "serve"])
+    params = StdioServerParameters(
+        command=sys.executable, args=[str(Path(__file__).with_name("lab.py")), "serve"]
+    )
     async with stdio_client(params) as streams, ClientSession(*streams) as session:
         await session.initialize()
         try:

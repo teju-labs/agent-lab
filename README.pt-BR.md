@@ -15,6 +15,14 @@ bash codex-lab
 
 O primeiro comando sincroniza dependências, roda a suíte offline, consulta o servidor e chama o bench com os três modelos em sequência. Para essa execução, instale as tags `qwen3.5:9b-q4_K_M`, `gpt-oss:20b` e `qwen3-coder:30b` com `ollama pull`. O segundo comando registra o MCP somente nessa sessão. Confirme a versão 0.3.1 por lab_status. Selecione o coordenador em /model. Para abrir a partir de outro repositório use bash ~/Coding/agent-lab/codex-lab na pasta dele. O AGENTS.md do laboratório se aplica ao seu próprio diretório. Em outro repositório passe explicitamente o protocolo desejado.
 
+## Verificações de qualidade estática
+
+```bash
+uv sync --locked
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+```
+
 ## Validação E03c
 
 Na raiz do projeto, com o serviço Ollama iniciado e ollama ps vazio, rode os comandos abaixo. Não é preciso iniciar o Codex. O script abre um cliente MCP local, verifica o servidor, solicita uma única proposta e imprime o resultado sem executar o Python gerado. O contrato foi reconstruído a partir do texto enviado no E03b. Compare os 401 tokens de entrada registrados na época. Igualdade de contagens não prova igualdade textual.
