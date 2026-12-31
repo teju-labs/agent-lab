@@ -24,6 +24,7 @@ flowchart TD
         P --> O["Ollama · one model at a time"]
         O --> Q["Qwen 3.5 9B"]
         O --> G["GPT-OSS 20B"]
+        O --> C["Qwen3-Coder 30B"]
         M -.-> L["Local JSONL metrics"]
     end
     S --> V["Review proposal and run authorized checks"]
@@ -32,7 +33,7 @@ flowchart TD
     classDef worker fill:#0B100E,color:#FFF8E7,stroke:#24CE79
     classDef human fill:#FFBA32,color:#0B100E,stroke:#0B100E
     class S,M lead
-    class Q,G worker
+    class Q,G,C worker
     class H human
 ```
 
@@ -51,7 +52,7 @@ uv run --locked python -m unittest discover -s tests -v
 
 ## Run a local task
 
-Start [Ollama](https://ollama.com/) on `127.0.0.1:11434`. Pull the model you plan to use. For the two-model benchmark, also pull `gpt-oss:20b`. Check `ollama ps` for other workloads before starting.
+Start [Ollama](https://ollama.com/) on `127.0.0.1:11434`. Pull the model you plan to use. Check `ollama ps` for other workloads before starting.
 
 ```bash
 ollama pull qwen3.5:9b-q4_K_M
@@ -71,6 +72,10 @@ Read `proposal` in the command output. Match its `id` to the metrics record. An 
 
 These are starting configurations. The statistics and data science roles still need domain evaluations. Override a route with `--model oss --reasoning low`, for example. The default context is 32,768 tokens. Reasoning counts toward the generation cap. Retries are off by default. `--retry-on-length` permits one larger attempt when the budget allows it.
 
+Qwen3-Coder 30B is available through explicit selection in any profile. Install it with `ollama pull qwen3-coder:30b`, then use `--model coder` with `lab.py ask` or set `model` to `coder` in the MCP `delegate` call. Coder has no configurable reasoning. Omit `--reasoning` or the MCP `reasoning` argument. It supports contexts of 8,192, 16,384, 32,768 and 65,536 tokens, with a default generation budget of 4,096 and a ceiling of 8,192. Agent Lab uses temperature 0 and seed 42.
+
+`lab.py bench` runs `qwen`, `oss` and `coder` in that order. Install all three tags for the full run (`qwen3.5:9b-q4_K_M`, `gpt-oss:20b`, `qwen3-coder:30b`). Use `lab.py bench --model coder` to run coder alone. Supplying `--reasoning` to `bench` requires `--model`.
+
 ## Connect Codex
 
 For the MCP tools alone, run `bash codex-lab` after syncing. For the team workflow, authenticate Codex CLI, check the model IDs in [team.py](team.py) and choose a Git repository you control. Run these commands from Agent Lab.
@@ -87,7 +92,7 @@ uv run --locked python team.py smoke "$project"
 
 **Privacy and cost.** Hybrid sessions send proposals back to the remote coordinator and consume Codex quota. Keep sensitive inputs out of the workflow. For local-only inference use `lab.py ask` directly. The metrics log excludes prompts, responses and reasoning text. It retains metadata under `$XDG_STATE_HOME/agent-lab/metrics.jsonl` (default `~/.local/state/agent-lab/metrics.jsonl`) without automatic rotation.
 
-**Resource limits.** Agent Lab checks reported GPU residency and context before submitting the task and again after generation. Its per-user lock cannot control other Ollama clients. Sampled device peaks include other processes. See [measurement notes](docs/experiments.md#measurement-notes) for interpretation.
+**Resource limits.** Agent Lab checks exclusive model residency, reported GPU residency and context before submitting the task and again after generation. Qwen 3.5 and GPT-OSS require full GPU residency. Qwen3-Coder supports hybrid CPU/GPU execution with positive reported GPU residency. The Agent Lab per-user lock cannot control other Ollama clients. Sampled device peaks include other processes. See [measurement notes](docs/experiments.md#measurement-notes) for interpretation.
 
 ---
 

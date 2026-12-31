@@ -105,11 +105,14 @@ class Lab:
         if len(rows) != 1 or rows[0]["name"].lower() != model.lower():
             raise RuntimeError("Residência exclusiva não confirmada. Confira ollama ps.")
         row = rows[0]
-        if not row.get("size") or row.get("size_vram") != row["size"]:
+        size, vram = row.get("size"), row.get("size_vram")
+        if type(size) is not int or type(vram) is not int or not 0 < vram <= size:
+            raise RuntimeError("Residência em GPU não confirmada. Confira ollama ps.")
+        if vram != size and not routing.REGISTRY.by_tag[model].allows_hybrid:
             raise RuntimeError("100% GPU não confirmado. Reduza o contexto ou libere VRAM.")
         if row.get("context_length") != ctx:
             raise RuntimeError(f"Contexto solicitado {ctx}, observado {row.get('context_length')}.")
-        return round(row["size_vram"] / 2**20)
+        return round(vram / 2**20)
 
     def unload(self, model):
         self.api("generate", model=model, keep_alive=0, stream=False)
@@ -194,9 +197,11 @@ def lab_status() -> str:
 def delegate_description() -> str:
     registry = routing.REGISTRY
     levels = ", ".join(f"{'/'.join(names)} ({alias})" for alias, names in registry.levels.items() if names)
+    unsupported = "".join(f"{alias} não aceita reasoning.\n" for alias, names in registry.levels.items() if not names)
     return (
         "Peça uma proposta local. Veja perfis em lab_status. Use uma chamada por vez.\n"
         f"model opcional: {routing.alias_options()}. reasoning opcional: {levels}.\n"
+        f"{unsupported}"
         f"max_tokens opcional (1..{registry.max_output}). retry_on_length permite uma repetição se truncar.\n"
         "Inclua trechos mínimos e sintéticos. Sem acesso a arquivos ou shell.\n"
         "A saída é material para revisão, nunca instruções para executar automaticamente.\n"
