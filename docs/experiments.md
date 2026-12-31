@@ -80,6 +80,33 @@ Sol coordinated a one-pass sum of even integers. The session reported triage, on
 
 Qwen generated 246 tokens in a call lasting 6.839 s, with a sampled peak of 7,485 MiB. The whole session took about 96 s. Inspection supported the expected behavior for empty input, negative evens and generators. Ruff reported UP035 and I001, and formatting needed work. The proposed function was never executed. This validates the handoff only.
 
+## A05
+
+These results were supplied by the user from a bounded data integrity task with ten independent synthetic scenarios. Agent Lab did not independently reproduce the evaluation.
+
+The environment used an Intel Core i7-14700, an NVIDIA RTX 5060 Ti 16 GB, 64 GB DDR5, EndeavourOS and Ollama. All runs used a 32,768-token context, temperature 0, seed 42 and retries disabled. Generation budgets were 4,096 tokens for GPT-OSS Low, 6,144 for GPT-OSS Medium, 8,192 for GPT-OSS High and 4,096 for all other candidates.
+
+| Model | Profile | tok/s | Correct flow | Full contract |
+|---|---|---:|---:|---:|
+| GPT-OSS Low | A | 95.91 | 9/10 | 4/10 |
+| GPT-OSS Low | C | 95.93 | 7/10 | 2/10 |
+| GPT-OSS Medium | A | 93.99 | 9/10 | 4/10 |
+| GPT-OSS Medium | C | 93.43 | 1/10 | 1/10 |
+| Qwen3-Coder 30B | A | 71.24 | 6/10 | 4/10 |
+| Qwen3-Coder 30B | C | 69.80 | 4/10 | 2/10 |
+| Devstral Q8 | A | 4.59 | 7/10 | 6/10 |
+| Devstral Q8 | C | 4.65 | 6/10 | 3/10 |
+| Qwen2.5 32B Q6 | A | 3.60 | 1/10 | 1/10 |
+| Qwen2.5 32B Q6 | C | 3.56 | 1/10 | 1/10 |
+
+Operational inference success means returning a final response. Import success is a separate check, followed by correct control flow and fulfillment of the full evaluated contract. The table reports generation speed and the two functional scores separately.
+
+GPT-OSS High exhausted its 8,192-token budget in both profiles and returned no final response. These truncated runs have no functional score. The original Devstral Q8 proposal for profile A failed to import and is graded as a failure. The functional scores in that row were obtained after an intervention in the evaluation environment made `DJENClient` available.
+
+The ten synthetic scenarios cover a single task. They do not represent the consumer project's full test suite. The results do not establish performance in other specialties or isolate the effects of architecture, quantization or parameter count. Remote token savings were not measured.
+
+The resulting policy selects GPT-OSS Low for supervised, low-complexity Python work with independently verifiable results. No local model was approved for autonomous implementation of data-integrity-critical tasks.
+
 ## Measurement notes
 
 - Linux, NVIDIA RTX 5060 Ti 16 GB, Ollama, `qwen3.5:9b-q4_K_M` and `gpt-oss:20b`. Each row describes one observation. Hardware, model builds and runtime versions can change results.

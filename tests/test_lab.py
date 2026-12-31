@@ -31,6 +31,8 @@ class Tests(unittest.TestCase):
         self.vram = 100
         self.observed_context = 16384
         self.post_chat_vram = None
+        self.tags = ["qwen3.5:9b-q4_K_M", "gpt-oss:20b", "qwen3-coder:30b"]
+        self.oss_think = "medium"
         self.calls = []
         self.chats = []
         self.reason = "stop"
@@ -45,7 +47,7 @@ class Tests(unittest.TestCase):
         self.calls.append(route)
         body = json.loads(req.content or b"{}")
         if route == "/api/tags":
-            data = {"models": [{"name": m} for m in ("qwen3.5:9b-q4_K_M", "gpt-oss:20b", "qwen3-coder:30b")]}
+            data = {"models": [{"name": model} for model in self.tags]}
         elif route == "/api/ps":
             data = {"models": self.rows}
         elif route == "/api/generate":
@@ -62,7 +64,8 @@ class Tests(unittest.TestCase):
             elif body["model"] == "qwen3.5:9b-q4_K_M":
                 self.assertIs(body["think"], False)
             else:
-                self.assertEqual(body["think"], "medium" if body["model"] == MODELS["oss"] else False)
+                self.assertEqual(body["model"], "gpt-oss:20b")
+                self.assertEqual(body["think"], self.oss_think)
             if self.post_chat_vram is not None:
                 self.rows[0]["size_vram"] = self.post_chat_vram
             data = dict(model=body["model"], done=True, message=dict(content="oito", thinking="interno"),
@@ -78,6 +81,41 @@ class Tests(unittest.TestCase):
             self.assertEqual(result["tokens_s"], 10)
             self.assertNotIn("interno", str(result))
             self.assertFalse(self.rows)
+
+    def test_cli_python_engineer_without_coder(self):
+        self.tags.remove("qwen3-coder:30b")
+        self.oss_think = "low"
+        self.observed_context = 32768
+        args = ["lab.py", "ask", "--role", "python_engineer"]
+        with patch.object(lab, "client", return_value=nullcontext(self.lab.client)):
+            for flags, model, think, limit in (
+                ([], "gpt-oss:20b", "low", 4096),
+                (["--model", "qwen"], "qwen3.5:9b-q4_K_M", False, 3072),
+            ):
+                with self.subTest(model=model), patch.object(sys, "argv", args + flags), \
+                        patch.object(sys, "stdin", StringIO("synthetic")), redirect_stdout(StringIO()) as out:
+                    lab.main()
+                    result = json.loads(out.getvalue())
+                    self.assertIs(result["ok"], True)
+                    self.assertEqual(result["model"], model)
+                    self.assertEqual(result["think"], think)
+                    self.assertEqual(result["max_tokens"], limit)
+                    self.assertEqual(self.chats[-1]["model"], model)
+                    self.assertEqual(self.chats[-1]["think"], think)
+                    self.assertIs(type(self.chats[-1]["think"]), type(think))
+                    self.assertEqual(self.chats[-1]["options"]["num_predict"], limit)
+
+            self.calls.clear()
+            with patch.object(sys, "argv", args + ["--model", "coder"]), \
+                    patch.object(sys, "stdin", StringIO("synthetic")), redirect_stdout(StringIO()) as out, \
+                    redirect_stderr(StringIO()) as err, self.assertRaises(SystemExit) as exc:
+                lab.main()
+            self.assertEqual(exc.exception.code, 1)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("Modelo ausente.", err.getvalue())
+            self.assertIn("qwen3-coder:30b", err.getvalue())
+            self.assertEqual(self.calls, ["/api/tags", "/api/ps"])
+            self.assertEqual(len(self.chats), 2)
 
     def test_partial(self):
         self.vram = 90
