@@ -24,7 +24,7 @@ flowchart TD
         P --> O["Ollama · one model at a time"]
         O --> Q["Qwen 3.5 9B"]
         O --> G["GPT-OSS 20B"]
-        O --> C["Qwen3-Coder 30B"]
+        O --> C["Qwen3.6 27B"]
         M -.-> L["Local JSONL metrics"]
     end
     S --> V["Review proposal and run authorized checks"]
@@ -81,13 +81,23 @@ Read `proposal` in the command output. Match its `id` to the metrics record. An 
 
 Use the `python_engineer` default for supervised, low-complexity Python tasks with independently verifiable results. No local model was approved for autonomous implementation of data-integrity-critical tasks. The statistics and data science roles still need domain evaluations. [See the A05 evidence and its limits](docs/experiments.md#a05). To override the Python route, use `--model qwen`, for example. The default context is 32,768 tokens. Reasoning counts toward the generation cap. Retries are off by default. `--retry-on-length` permits one larger attempt when the budget allows it.
 
-The new default applies to CLI `ask` and MCP `delegate` calls that select `python_engineer` without a model override. The hybrid launcher still explicitly requests Qwen off for bounded Python work. The historical E03c script explicitly selects GPT-OSS medium with a 6,144-token cap and retries disabled.
+CLI `ask` and MCP `delegate` with `python_engineer` use GPT-OSS Low when the caller omits a model. The hybrid launcher and its smoke task explicitly select `python_engineer qwen36 off` with a 4,096-token default. The launcher permits up to two local proposals per task, one at a time, with retries disabled. A second supervised proposal can use `oss low`. Sol coordinates review and validation, and the developer authorizes integration.
 
-To replay E03c or E03d, use a separate worktree at `v0.3.1` with that tag's lockfile. The setup and commands are in the [replay procedure](docs/experiments.md#replay).
+| Alias | Ollama tag | Reasoning and default budgets by level |
+|---|---|---|
+| `qwen` | `qwen3.5:9b-q4_K_M` | `off` 3,072, `on` 6,144 |
+| `oss` | `gpt-oss:20b` | `low` 4,096, `medium` 6,144, `high` 8,192 |
+| `qwen36` | `qwen3.6:27b-q4_K_M` | `off` 4,096, `on` 8,192 |
 
-Qwen3-Coder 30B is optional for `ask` and `delegate`. Install it with `ollama pull qwen3-coder:30b` to select it explicitly with `--model coder` or MCP `model="coder"` in any profile. A missing selected model produces an error without fallback. Coder has no configurable reasoning. Omit `--reasoning` or the MCP `reasoning` argument. It supports contexts of 8,192, 16,384, 32,768 and 65,536 tokens, with a default generation budget of 4,096 and a ceiling of 8,192. Agent Lab uses temperature 0 and seed 42.
+Use `--model qwen36 --reasoning off` with `ask` or `model="qwen36", reasoning="off"` with `delegate`. All profiles default to OFF when explicitly selecting `qwen36` without a level. OFF and ON send the booleans `think=false` and `think=true`. An explicit alias and reasoning level override the profile. Agent Lab reports an invalid alias or a missing installed model and does not substitute another model. MCP callers must send integers for `context` and `max_tokens` and a boolean for `retry_on_length`. Omit `max_tokens` or send `null` to use the default budget. Clients that relied on automatic coercion must send the corresponding JSON types.
 
-`lab.py bench` runs `qwen`, `oss` and `coder` in that order. Install all three tags for the full run (`qwen3.5:9b-q4_K_M`, `gpt-oss:20b`, `qwen3-coder:30b`). Use `lab.py bench --model coder` to run coder alone. Supplying `--reasoning` to `bench` requires `--model`.
+Contexts are 8,192, 16,384, 32,768 and 65,536 tokens. Generation accepts an explicit budget from 1 to 8,192 tokens subject to the task limit of `min(context - max_tokens - 1024, 32000)` UTF-8 bytes. Qwen3.6 ON with its default budget cannot fit in an 8,192-token context. Select a larger context or an explicit compatible generation budget. Temperature is 0 and seed is 42.
+
+`lab.py bench` runs `qwen`, `oss` and `qwen36` in that order. Install all three tags for a complete run. The bench reports missing candidates, runs the available candidates and exits with status 1 if any candidate fails. `lab.py bench --model qwen36 --reasoning off` selects just that model. Supplying `--reasoning` to `bench` requires `--model`.
+
+Qwen3.6 OFF is a provisional operational choice informed by E04 on one ARGOS task family under specific protocols. Those results establish neither general superiority nor calibrated competence. AL08, AL09 and AL10 will revisit the choice. ON remains an explicit option given the truncations observed in E04.
+
+The `coder` alias has been retired. `stats` still displays historical `qwen3-coder:30b` records. To reproduce an experiment that depends on `coder`, use its matching historical source, lockfile and local artifacts in an isolated checkout. The pre-refresh PR #9 merge `292fefe7b05764816ef71ce71993b9687e002e7d` still contains the old registry. Match the base to the recorded experiment before replay. E03c and E03d use the separate `v0.3.1` worktree and its lockfile as described in the [replay procedure](docs/experiments.md#replay).
 
 ## Connect Codex
 
@@ -105,7 +115,11 @@ uv run --locked python team.py smoke "$project"
 
 **Privacy and cost.** Hybrid sessions send proposals back to the remote coordinator and consume Codex quota. Keep sensitive inputs out of the workflow. For local-only inference use `lab.py ask` directly. The metrics log excludes prompts, responses and reasoning text. It retains metadata under `$XDG_STATE_HOME/agent-lab/metrics.jsonl` (default `~/.local/state/agent-lab/metrics.jsonl`) without automatic rotation.
 
-**Resource limits.** Agent Lab checks exclusive model residency, reported GPU residency and context before submitting the task and again after generation. Qwen 3.5 and GPT-OSS require full GPU residency. Qwen3-Coder supports hybrid CPU/GPU execution with positive reported GPU residency. The Agent Lab per-user lock cannot control other Ollama clients. Sampled device peaks include other processes. See [measurement notes](docs/experiments.md#measurement-notes) for interpretation.
+**Resource limits.** Agent Lab checks exclusive model residency, reported GPU residency and context before submitting the task and again after generation. Qwen 3.5 and GPT-OSS require full GPU residency. Qwen3.6 supports hybrid CPU/GPU execution with positive reported GPU residency. The Agent Lab per-user lock cannot control other Ollama clients. Sampled device peaks include other processes. See [measurement notes](docs/experiments.md#measurement-notes) for interpretation.
+
+**Timeouts.** The Ollama client allows 3 s to connect. The normal HTTP read timeout is 180 s, including status, preload and unload and Qwen3.5 or GPT-OSS chat. Qwen3.6 chat uses 480 s in OFF up to 4,096 generation tokens and 900 s in ON or when an override or retry raises OFF above 4,096. Chat uses `stream=false`, so prompt processing and generation can both contribute to the wait for the response. The Codex launchers configure a 1,020 s external timeout for the whole MCP tool call. Preload, checks, unload and any retry all consume that time. Two full 900 s attempts cannot fit. An accumulated execution budget is future work.
+
+A failure in the preload request can leave model residency uncertain. Automatic recovery for that failure is deferred to AL06/AL07. After confirmed preload, the existing execution path attempts to unload its own model on success or failure.
 
 ---
 

@@ -3,7 +3,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from team import SOL, command, configure, files
+from team import SMOKE, SOL, command, configure, files
 
 
 class Team(unittest.TestCase):
@@ -46,3 +46,15 @@ class Team(unittest.TestCase):
         self.assertNotIn("read-only", command("start"))
         cfg = tomllib.loads(args[4])["mcp_servers"]["agent_lab"]
         self.assertEqual(cfg["args"][-1], "serve")
+        self.assertEqual(cfg["tool_timeout_sec"], 1020)
+
+    def test_hybrid_executor_for_start_and_smoke(self):
+        start = command("start")[-1]
+        smoke = command("smoke")[-1]
+        for instructions in (start, SMOKE):
+            self.assertIn("python_engineer qwen36 off", instructions)
+            self.assertNotIn("python_engineer qwen off", instructions)
+        self.assertEqual(smoke.count("python_engineer qwen36 off"), 2)
+        self.assertIn("oss low", start)
+        self.assertIn("duas propostas locais", start)
+        self.assertIn("retry_on_length=false", start)

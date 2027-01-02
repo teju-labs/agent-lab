@@ -14,6 +14,7 @@ class ReasoningLevel:
     name: str
     think: str | bool
     budget: int
+    read_timeout: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +69,11 @@ class ModelSpec:
                 or type(self.default_level) is not str
                 or self.default_level not in names
                 or self.base_budget is not None
+                or any(
+                    level.read_timeout is not None
+                    and (type(level.read_timeout) is not int or level.read_timeout <= 0)
+                    for level in self.levels
+                )
             ):
                 raise ValueError(f"Configuração de reasoning inválida para {self.alias}.")
             budgets = [level.budget for level in self.levels]
@@ -104,6 +110,18 @@ class ModelSpec:
             if type(think) is type(level.think) and think == level.think:
                 return level.budget
         raise ValueError(f"Valor de think inválido para {self.alias}.")
+
+    def read_timeout_for(self, think: Think, budget: int) -> int | None:
+        """Use the client default unless the selected level sets a read timeout."""
+        for level in self.levels:
+            if type(level.think) is type(think) and level.think == think:
+                if level.read_timeout is not None and budget > level.budget:
+                    # Overrides and retries above the level budget need the longest allowance.
+                    return max(
+                        item.read_timeout for item in self.levels if item.read_timeout is not None
+                    )
+                return level.read_timeout
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,10 +209,15 @@ REGISTRY = ModelRegistry(
             requires_profile_level=True,
         ),
         ModelSpec(
-            alias="coder",
-            tag="qwen3-coder:30b",
+            alias="qwen36",
+            tag="qwen3.6:27b-q4_K_M",
             max_output=8192,
-            base_budget=4096,
+            levels=(
+                ReasoningLevel("off", False, 4096, read_timeout=480),
+                ReasoningLevel("on", True, 8192, read_timeout=900),
+            ),
+            default_level="off",
+            requires_profile_level=True,
             allows_hybrid=True,
         ),
     )

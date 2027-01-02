@@ -10,6 +10,7 @@ from pathlib import Path
 
 import httpx
 from mcp.server.fastmcp import FastMCP
+from pydantic import StrictBool, StrictInt
 
 import routing
 from metrics import VERSION, logfile, measure
@@ -90,10 +91,16 @@ class Lab:
     def __init__(self, client):
         self.client = client
 
-    def api(self, route, **body):
+    def api(self, route, *, read_timeout: int | None = None, **body):
         try:
             method = "POST" if body else "GET"
-            res = self.client.request(method, route, json=body or None)
+            request_options = {}
+            if read_timeout is not None:
+                timeout = self.client.timeout
+                request_options["timeout"] = httpx.Timeout(
+                    read_timeout, connect=timeout.connect, write=timeout.write, pool=timeout.pool
+                )
+            res = self.client.request(method, route, json=body or None, **request_options)
             res.raise_for_status()
             return res.json()
         except httpx.HTTPStatusError as exc:
@@ -158,7 +165,8 @@ class Lab:
 
     def _attempt(self, role, task, ctx, backend, reasoning, max_tokens, previous):
         model, think, system = resolve(role, backend, reasoning)
-        if not task.strip() or ctx not in routing.REGISTRY.by_tag[model].contexts:
+        spec = routing.REGISTRY.by_tag[model]
+        if not task.strip() or type(ctx) is not int or ctx not in spec.contexts:
             raise ValueError("Revise tarefa e contexto.")
         limit = budget(model, think, ctx, task, max_tokens)
         opts = {"num_ctx": ctx, "num_predict": limit, "temperature": 0, "seed": 42}
@@ -192,6 +200,7 @@ class Lab:
                 reasoning_options = {} if think is None else {"think": think}
                 response = self.api(
                     "chat",
+                    read_timeout=spec.read_timeout_for(think, limit),
                     model=model,
                     stream=False,
                     keep_alive="5m",
@@ -273,11 +282,11 @@ def delegate_description() -> str:
 def delegate(
     role: str,
     task: str,
-    context: int = DEFAULT_CONTEXT,
+    context: StrictInt = DEFAULT_CONTEXT,
     model: str | None = None,
     reasoning: str | None = None,
-    max_tokens: int | None = None,
-    retry_on_length: bool = False,
+    max_tokens: StrictInt | None = None,
+    retry_on_length: StrictBool = False,
 ) -> str:
     with client() as conn:
         try:

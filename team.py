@@ -47,7 +47,7 @@ Para tarefas híbridas, consulte agent_lab.lab_status e confirme 0.3.2. Se indis
 Confirme acesso aos papéis com as ferramentas de agentes disponíveis. Não invente chamadas ou modelos.
 Quando a tarefa pedir equipe híbrida, use lab_triage para resumir requisitos e confira a fidelidade.
 Defina gabarito independente antes da proposta. Envie só dados sintéticos ou trechos autorizados ao MCP.
-Use agent_lab.delegate uma vez por vez. Para Python delimitado, python_engineer qwen off.
+Use agent_lab.delegate uma vez por vez. Para Python delimitado, python_engineer qwen36 off.
 Se precisar de outra proposta, oss low. Após truncamento de OSS medium prefira low.
 Limite de duas propostas locais no total por tarefa, retry_on_length=false. Se falharem, relate.
 Nunca execute propostas automaticamente. Revise antes de aplicar alterações autorizadas.
@@ -59,7 +59,7 @@ Para experimentos controlados siga os parâmetros e o número de chamadas pedido
 SMOKE = """Valide a equipe híbrida sem editar arquivos, executar propostas ou chamar Astra.
 Consulte lab_status. Peça a lab_triage um contrato para uma função Python soma_pares(xs: Iterable[int]) -> int
 que soma os pares em uma passagem, incluindo negativos, com entrada vazia resultando em zero.
-Confira o contrato. Solicite uma proposta local python_engineer qwen off, sem retry.
+Confira o contrato. Solicite uma proposta local python_engineer qwen36 off, sem retry.
 Peça a lab_review revisão independente da proposta contra o pedido original.
 Reporte a versão, os papéis realmente acionados, o ID local, o resultado e eventuais indisponibilidades."""
 
@@ -109,7 +109,7 @@ def command(mode):
         + json.dumps(str(ROOT / ".venv/bin/python"))
         + ",args=["
         + json.dumps(str(ROOT / "lab.py"))
-        + ',"serve"],tool_timeout_sec=420}'
+        + ',"serve"],tool_timeout_sec=1020}'
     )
     args = ["codex", "-m", SOL, "-c", config, "-c", 'model_reasoning_effort="medium"']
     if mode == "smoke":

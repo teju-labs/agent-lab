@@ -18,19 +18,23 @@ SYSTEM = (
 )
 
 
-def profiles(path):
+def profiles(path: Path) -> dict:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     for name, row in data.items():
-        if (
-            row["model"] not in REGISTRY.by_alias
-            or any(
-                not spec.accepts_profile_level(row[spec.alias])
-                for spec in REGISTRY.reasoning_order
-                if spec.requires_profile_level or spec.alias in row
-            )
-            or not row["prompt"].strip()
-        ):
-            raise ValueError(f"Perfil inválido em profiles.toml: {name}")
+        error = f"Perfil inválido em profiles.toml: {name}."
+        if not isinstance(row, dict):
+            raise TypeError(f"{error} Esperada uma tabela.")
+        model = row.get("model")
+        if type(model) is not str or model not in REGISTRY.by_alias:
+            raise ValueError(f"{error} Campo 'model' deve conter um alias válido.")
+        prompt = row.get("prompt")
+        if type(prompt) is not str or not prompt.strip():
+            raise ValueError(f"{error} Campo 'prompt' deve conter texto não vazio.")
+        for spec in REGISTRY.reasoning_order:
+            if spec.alias not in row and spec.requires_profile_level:
+                raise ValueError(f"{error} Campo '{spec.alias}' obrigatório.")
+            if spec.alias in row and not spec.accepts_profile_level(row[spec.alias]):
+                raise ValueError(f"{error} Reasoning inválido no campo '{spec.alias}'.")
     return data
 
 
@@ -51,7 +55,7 @@ def resolve(
     key = profile["model"] if backend is None else backend
     spec = REGISTRY.by_alias.get(key)
     if spec is None:
-        raise ValueError(f"Selecione {alias_options()}.")
+        raise ValueError(f"Alias de modelo inválido: {key!r}. Selecione {alias_options()}.")
     if reasoning is None and key in profile:
         think = profile[key]
     else:
